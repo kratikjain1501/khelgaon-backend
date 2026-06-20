@@ -1,0 +1,3 @@
+ALTER TABLE "booking_slots"
+  ADD COLUMN IF NOT EXISTS "start_time" time NOT NULL DEFAULT '06:00:00',
+  ADD COLUMN IF NOT EXISTS "end_time" time NOT NULL DEFAULT '07:00:00';

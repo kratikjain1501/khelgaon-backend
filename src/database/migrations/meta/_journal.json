@@ -1,0 +1,167 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1780086719449,
+      "tag": "0000_hot_mercury",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1780090000000,
+      "tag": "0001_user_auth",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1780091000000,
+      "tag": "0002_sports_registration_fee",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1780093000000,
+      "tag": "0004_enrollment_student_name",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1780094000000,
+      "tag": "0005_otp_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1780095000000,
+      "tag": "0006_enrollment_action_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1780096000000,
+      "tag": "0007_enrollment_detail_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1780097000000,
+      "tag": "0008_enrollment_category_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1780098000000,
+      "tag": "0009_enrollment_category_id_nullable",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1780099000000,
+      "tag": "0010_enrollment_fee_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1780100000000,
+      "tag": "0011_drop_enrollment_form_value",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1780101000000,
+      "tag": "0012_user_detail",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1780102000000,
+      "tag": "0013_enrollment_required_fks",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1780103000000,
+      "tag": "0014_student_user_role_clear_sports_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1780104000000,
+      "tag": "0015_booking_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1780105000000,
+      "tag": "0016_payment_transaction_sports_nullable",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1780106000000,
+      "tag": "0017_booking_schema_refactor",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1780107000000,
+      "tag": "0018_booking_slot_times",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1780108000000,
+      "tag": "0019_workflow_action_booking_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1780109000000,
+      "tag": "0020_ensure_workflow_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1780110000000,
+      "tag": "0021_booking_rescheduled_to_approved",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1780111000000,
+      "tag": "0022_referential_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1780112000000,
+      "tag": "0023_workflow_action_code",
+      "breakpoints": true
+    }
+  ]
+}

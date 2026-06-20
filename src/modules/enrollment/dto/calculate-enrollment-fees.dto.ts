@@ -1,0 +1,36 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsInt, IsOptional, IsString, Min, ValidateIf } from 'class-validator';
+import { TrimString } from '../../../common/decorators/trim-string.decorator';
+import { VALIDATION } from '../../../common/constants/validation.constants';
+
+export class CalculateEnrollmentFeesDto {
+  @ApiProperty({ example: 1, minimum: VALIDATION.POSITIVE_ID.MIN })
+  @Type(() => Number)
+  @IsInt()
+  @Min(VALIDATION.POSITIVE_ID.MIN)
+  sportsId: number;
+
+  @ApiProperty({ example: 1, minimum: VALIDATION.POSITIVE_ID.MIN })
+  @Type(() => Number)
+  @IsInt()
+  @Min(VALIDATION.POSITIVE_ID.MIN)
+  periodId: number;
+
+  @ApiPropertyOptional({ example: 1, nullable: true })
+  @IsOptional()
+  @ValidateIf((_object, value) => value !== null && value !== undefined)
+  @Type(() => Number)
+  @IsInt()
+  @Min(VALIDATION.POSITIVE_ID.MIN)
+  categoryId?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Enrollment OTP verification token (required for member discount after mobile verification)',
+  })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  verificationToken?: string;
+}

@@ -1,0 +1,594 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, count, desc, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
+import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
+import {
+  COACH_ROLE,
+  MEMBER_ROLE,
+  SUPER_ADMIN_ROLE,
+} from '../../common/constants/role.constants';
+import { assertNoReferences } from '../../common/utils/reference-guard.util';
+import { DatabaseService } from '../../database/database.service';
+import {
+  bookings,
+  enrollment,
+  paymentTransaction,
+  role,
+  sports,
+  user,
+  userDetail,
+  userRole,
+  workflow,
+} from '../../database/schema';
+import { CreateUserDto } from './dto/create-user.dto';
+import { ListUsersQueryDto } from './dto/list-users-query.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
+
+const ADMIN_ASSIGNABLE_ROLE_NAMES = [
+  SUPER_ADMIN_ROLE,
+  COACH_ROLE,
+  MEMBER_ROLE,
+] as const;
+
+@Injectable()
+export class UserService {
+  constructor(private readonly databaseService: DatabaseService) {}
+
+  private readonly adminUserSelectFields = {
+    userId: user.userId,
+    name: user.name,
+    aadharNo: user.aadharNo,
+    mobileNo: user.mobileNo,
+    fatherName: user.fatherName,
+    feeConcession: user.feeConcession,
+    isActive: user.isActive,
+    createdOn: user.createdOn,
+    roleId: user.roleId,
+    roleName: role.roleName,
+  };
+
+  private mapUserRecord(record: {
+    userId: number;
+    name: string;
+    aadharNo: string;
+    mobileNo: string;
+    fatherName: string;
+    feeConcession: number;
+    isActive: number;
+    createdOn: Date | null;
+    roleId: number | null;
+    roleName: string | null;
+    sportsId?: number | null;
+    sportsName?: string | null;
+  }) {
+    return {
+      userId: record.userId,
+      name: record.name,
+      aadharNo: record.aadharNo,
+      mobileNo: record.mobileNo,
+      fatherName: record.fatherName,
+      feeConcession: record.feeConcession,
+      isActive: record.isActive,
+      createdOn: record.createdOn?.toISOString() ?? null,
+      roleId: record.roleId,
+      roleName: record.roleName,
+      sportsId: record.sportsId ?? null,
+      sportsName: record.sportsName ?? null,
+    };
+  }
+
+  private async findRoleById(roleId: number) {
+    const [roleRecord] = await this.databaseService.db
+      .select()
+      .from(role)
+      .where(
+        and(
+          eq(role.roleId, roleId),
+          eq(role.isDeleted, 0),
+          eq(role.isActive, 1),
+        ),
+      )
+      .limit(1);
+
+    if (!roleRecord) {
+      throw new NotFoundException(`Role with id ${roleId} not found`);
+    }
+
+    return roleRecord;
+  }
+
+  private async assertAllowedAdminAssignableRole(roleId: number) {
+    const roleRecord = await this.findRoleById(roleId);
+
+    if (
+      !ADMIN_ASSIGNABLE_ROLE_NAMES.includes(
+        roleRecord.roleName as (typeof ADMIN_ASSIGNABLE_ROLE_NAMES)[number],
+      )
+    ) {
+      throw new BadRequestException(
+        'Only Coach, Super Admin, or Member roles can be assigned from user management',
+      );
+    }
+
+    return roleRecord;
+  }
+
+  private async assertSportExists(sportsId: number) {
+    const [sportRecord] = await this.databaseService.db
+      .select({ sportsId: sports.sportsId })
+      .from(sports)
+      .where(and(eq(sports.sportsId, sportsId), eq(sports.isDeleted, 0)))
+      .limit(1);
+
+    if (!sportRecord) {
+      throw new NotFoundException(`Sport with id ${sportsId} not found`);
+    }
+  }
+
+  private async getStaffRoleIds() {
+    const records = await this.databaseService.db
+      .select({ roleId: role.roleId, roleName: role.roleName })
+      .from(role)
+      .where(
+        and(
+          inArray(role.roleName, [...ADMIN_ASSIGNABLE_ROLE_NAMES]),
+          eq(role.isDeleted, 0),
+          eq(role.isActive, 1),
+        ),
+      );
+
+    return records;
+  }
+
+  private async clearStaffUserRoles(userId: number, now: Date) {
+    const staffRoles = await this.getStaffRoleIds();
+    const staffRoleIds = staffRoles.map((record) => record.roleId);
+
+    if (staffRoleIds.length === 0) {
+      return;
+    }
+
+    await this.databaseService.db
+      .update(userRole)
+      .set({
+        isDeleted: 1,
+        isActive: 0,
+        modifiedOn: now,
+      })
+      .where(
+        and(
+          eq(userRole.userId, userId),
+          eq(userRole.isDeleted, 0),
+          inArray(userRole.roleId, staffRoleIds),
+        ),
+      );
+  }
+
+  private async getStaffUserRoleAssignment(userId: number) {
+    const staffRoles = await this.getStaffRoleIds();
+    const staffRoleIds = staffRoles.map((record) => record.roleId);
+
+    if (staffRoleIds.length === 0) {
+      return null;
+    }
+
+    const [assignment] = await this.databaseService.db
+      .select({
+        roleId: userRole.roleId,
+        roleName: role.roleName,
+        sportsId: userRole.sportsId,
+        sportsName: sports.sportsName,
+      })
+      .from(userRole)
+      .innerJoin(role, eq(userRole.roleId, role.roleId))
+      .leftJoin(sports, eq(userRole.sportsId, sports.sportsId))
+      .where(
+        and(
+          eq(userRole.userId, userId),
+          eq(userRole.isDeleted, 0),
+          eq(userRole.isActive, 1),
+          inArray(userRole.roleId, staffRoleIds),
+        ),
+      )
+      .orderBy(desc(userRole.userRoleId))
+      .limit(1);
+
+    return assignment ?? null;
+  }
+
+  private async assertUniqueAadhar(aadharNo: string, excludeUserId?: number) {
+    const conditions = [eq(user.aadharNo, aadharNo), eq(user.isDeleted, 0)];
+
+    const [existing] = await this.databaseService.db
+      .select({ userId: user.userId })
+      .from(user)
+      .where(and(...conditions))
+      .limit(1);
+
+    if (existing && existing.userId !== excludeUserId) {
+      throw new ConflictException('A user with this Aadhar number already exists');
+    }
+  }
+
+  private async assignRoleToUser(
+    userId: number,
+    roleId: number,
+    now: Date,
+    modifiedBy?: number,
+    sportsId?: number | null,
+  ) {
+    const roleRecord = await this.assertAllowedAdminAssignableRole(roleId);
+    const isCoachRole = roleRecord.roleName === COACH_ROLE;
+
+    if (isCoachRole) {
+      if (!sportsId) {
+        throw new BadRequestException(
+          'Sport is required when assigning the Coach role',
+        );
+      }
+
+      await this.assertSportExists(sportsId);
+    } else if (sportsId !== undefined && sportsId !== null) {
+      throw new BadRequestException(
+        'Sport can only be assigned for the Coach role',
+      );
+    }
+
+    await this.databaseService.db
+      .update(user)
+      .set({
+        roleId,
+        modifiedBy: modifiedBy ?? null,
+        modifiedOn: now,
+      })
+      .where(eq(user.userId, userId));
+
+    await this.clearStaffUserRoles(userId, now);
+
+    await this.databaseService.db.insert(userRole).values({
+      userId,
+      roleId,
+      sportsId: isCoachRole ? sportsId! : null,
+      isActive: 1,
+      createdBy: modifiedBy ?? null,
+      createdOn: now,
+      modifiedOn: now,
+    });
+  }
+
+  private async assertCanModifyUser(
+    targetUserId: number,
+    actorUserId?: number,
+  ) {
+    const target = await this.findOne(targetUserId);
+
+    if (actorUserId !== undefined && actorUserId === targetUserId) {
+      throw new ForbiddenException('You cannot modify your own account from user management');
+    }
+
+    if (target.roleName === SUPER_ADMIN_ROLE) {
+      throw new ForbiddenException('Super Admin user cannot be modified from user management');
+    }
+
+    return target;
+  }
+
+  async create(dto: CreateUserDto, createdBy?: number) {
+    await this.assertUniqueAadhar(dto.aadharNo);
+    await this.assertAllowedAdminAssignableRole(dto.roleId);
+
+    const now = new Date();
+
+    const [created] = await this.databaseService.db
+      .insert(user)
+      .values({
+        aadharNo: dto.aadharNo,
+        mobileNo: dto.mobileNo,
+        name: dto.name,
+        fatherName: dto.fatherName?.trim() || '—',
+        roleId: dto.roleId,
+        feeConcession: dto.feeConcession ?? 0,
+        isActive: dto.isActive ?? 1,
+        createdBy: createdBy ?? dto.createdBy ?? null,
+        createdOn: now,
+        modifiedOn: now,
+      })
+      .returning();
+
+    await this.assignRoleToUser(
+      created.userId,
+      dto.roleId,
+      now,
+      createdBy,
+      dto.sportsId,
+    );
+
+    return this.getAdminUserById(created.userId);
+  }
+
+  async findAllAdmin(query: ListUsersQueryDto) {
+    const conditions = [eq(user.isDeleted, 0)];
+
+    if (query.search?.trim()) {
+      const term = `%${query.search.trim()}%`;
+      conditions.push(
+        or(
+          ilike(user.name, term),
+          ilike(user.aadharNo, term),
+          ilike(user.mobileNo, term),
+        )!,
+      );
+    }
+
+    if (query.createdFrom) {
+      conditions.push(
+        gte(user.createdOn, new Date(`${query.createdFrom}T00:00:00.000Z`)),
+      );
+    }
+
+    if (query.createdTo) {
+      conditions.push(
+        lte(user.createdOn, new Date(`${query.createdTo}T23:59:59.999Z`)),
+      );
+    }
+
+    if (query.status === 'inactive') {
+      conditions.push(eq(user.isActive, 0));
+    } else if (query.status !== 'all') {
+      conditions.push(eq(user.isActive, 1));
+    }
+
+    const whereClause = and(...conditions);
+    const offset = (query.page - 1) * query.limit;
+
+    const [countRow] = await this.databaseService.db
+      .select({ total: count() })
+      .from(user)
+      .where(whereClause);
+
+    const total = Number(countRow?.total ?? 0);
+
+    const records = await this.databaseService.db
+      .select(this.adminUserSelectFields)
+      .from(user)
+      .leftJoin(role, eq(user.roleId, role.roleId))
+      .where(whereClause)
+      .orderBy(desc(user.createdOn), desc(user.userId))
+      .limit(query.limit)
+      .offset(offset);
+
+    const data = await Promise.all(
+      records.map(async (record) => {
+        const assignment = await this.getStaffUserRoleAssignment(record.userId);
+
+        return this.mapUserRecord({
+          ...record,
+          sportsId: assignment?.sportsId ?? null,
+          sportsName: assignment?.sportsName ?? null,
+        });
+      }),
+    );
+
+    return {
+      data,
+      meta: buildPaginatedMeta(query.page, query.limit, total),
+    };
+  }
+
+  async findAll() {
+    return this.findAllAdmin({ page: 1, limit: 100, status: 'all' });
+  }
+
+  async findOne(id: number) {
+    return this.getAdminUserById(id);
+  }
+
+  private async getAdminUserById(id: number) {
+    const [record] = await this.databaseService.db
+      .select(this.adminUserSelectFields)
+      .from(user)
+      .leftJoin(role, eq(user.roleId, role.roleId))
+      .where(and(eq(user.userId, id), eq(user.isDeleted, 0)))
+      .limit(1);
+
+    if (!record) {
+      throw new NotFoundException(`User with id ${id} not found`);
+    }
+
+    const assignment = await this.getStaffUserRoleAssignment(id);
+
+    return this.mapUserRecord({
+      ...record,
+      sportsId: assignment?.sportsId ?? null,
+      sportsName: assignment?.sportsName ?? null,
+    });
+  }
+
+  async update(id: number, dto: UpdateUserDto, modifiedBy?: number) {
+    await this.assertCanModifyUser(id, modifiedBy);
+
+    if (dto.aadharNo !== undefined) {
+      await this.assertUniqueAadhar(dto.aadharNo, id);
+    }
+
+    const now = new Date();
+
+    const [updated] = await this.databaseService.db
+      .update(user)
+      .set({
+        ...(dto.aadharNo !== undefined && { aadharNo: dto.aadharNo }),
+        ...(dto.mobileNo !== undefined && { mobileNo: dto.mobileNo }),
+        ...(dto.name !== undefined && { name: dto.name }),
+        ...(dto.fatherName !== undefined && { fatherName: dto.fatherName }),
+        ...(dto.feeConcession !== undefined && {
+          feeConcession: dto.feeConcession,
+        }),
+        ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+        ...(dto.modifiedBy !== undefined && { modifiedBy: dto.modifiedBy }),
+        modifiedBy: modifiedBy ?? dto.modifiedBy ?? null,
+        modifiedOn: now,
+      })
+      .where(eq(user.userId, id))
+      .returning();
+
+    if (dto.roleId !== undefined) {
+      await this.assignRoleToUser(
+        id,
+        dto.roleId,
+        now,
+        modifiedBy,
+        dto.sportsId,
+      );
+    } else if (dto.sportsId !== undefined) {
+      const current = await this.getAdminUserById(id);
+
+      if (current.roleName !== COACH_ROLE) {
+        throw new BadRequestException(
+          'Sport can only be updated for users with the Coach role',
+        );
+      }
+
+      await this.assignRoleToUser(
+        id,
+        current.roleId!,
+        now,
+        modifiedBy,
+        dto.sportsId,
+      );
+    }
+
+    if (!updated) {
+      throw new NotFoundException(`User with id ${id} not found`);
+    }
+
+    return this.getAdminUserById(id);
+  }
+
+  async activate(id: number, modifiedBy?: number) {
+    await this.assertCanModifyUser(id, modifiedBy);
+
+    const record = await this.getAdminUserById(id);
+
+    if (record.isActive === 1) {
+      throw new BadRequestException('User is already active');
+    }
+
+    await this.databaseService.db
+      .update(user)
+      .set({
+        isActive: 1,
+        modifiedBy: modifiedBy ?? null,
+        modifiedOn: new Date(),
+      })
+      .where(eq(user.userId, id));
+
+    return this.getAdminUserById(id);
+  }
+
+  async deactivate(id: number, modifiedBy?: number) {
+    await this.assertCanModifyUser(id, modifiedBy);
+
+    const record = await this.getAdminUserById(id);
+
+    if (record.isActive === 0) {
+      throw new BadRequestException('User is already inactive');
+    }
+
+    await this.databaseService.db
+      .update(user)
+      .set({
+        isActive: 0,
+        modifiedBy: modifiedBy ?? null,
+        modifiedOn: new Date(),
+      })
+      .where(eq(user.userId, id));
+
+    return this.getAdminUserById(id);
+  }
+
+  async remove(id: number, deletedBy?: number) {
+    await this.assertCanModifyUser(id, deletedBy);
+
+    await assertNoReferences(
+      this.databaseService.db,
+      [
+        { table: enrollment, column: enrollment.userId, value: id, label: 'enrollments' },
+        { table: bookings, column: bookings.userId, value: id, label: 'bookings' },
+        {
+          table: paymentTransaction,
+          column: paymentTransaction.userId,
+          value: id,
+          label: 'payment transactions',
+        },
+        { table: userRole, column: userRole.userId, value: id, label: 'user roles' },
+        { table: workflow, column: workflow.userId, value: id, label: 'booking workflow' },
+      ],
+      'Cannot delete this user because they are linked to other records.',
+    );
+
+    const [deleted] = await this.databaseService.db
+      .update(user)
+      .set({
+        isDeleted: 1,
+        isActive: 0,
+        deletedBy: deletedBy ?? null,
+        deletedOn: new Date(),
+        modifiedOn: new Date(),
+      })
+      .where(eq(user.userId, id))
+      .returning();
+
+    return deleted;
+  }
+
+  async lookupByAadhar(aadharNo: string) {
+    const [existingUser] = await this.databaseService.db
+      .select({
+        userId: user.userId,
+        aadharNo: user.aadharNo,
+        mobileNo: user.mobileNo,
+        name: user.name,
+        fatherName: user.fatherName,
+        correspondenceAddress: userDetail.correspondenceAddress,
+        permanentAddress: userDetail.permanentAddress,
+        bloodGroup: userDetail.bloodGroup,
+        pincode: userDetail.pincode,
+        dateOfBirth: userDetail.dateOfBirth,
+        emergencyNumber: userDetail.emergencyNumber,
+        occupation: userDetail.occupation,
+      })
+      .from(user)
+      .leftJoin(userDetail, eq(userDetail.userId, user.userId))
+      .where(and(eq(user.aadharNo, aadharNo), eq(user.isDeleted, 0)))
+      .limit(1);
+
+    if (!existingUser) {
+      return {
+        found: false,
+        user: null,
+      };
+    }
+
+    return {
+      found: true,
+      user: {
+        aadharNo: existingUser.aadharNo,
+        mobileNo: existingUser.mobileNo,
+        name: existingUser.name,
+        fatherName: existingUser.fatherName,
+        correspondenceAddress: existingUser.correspondenceAddress ?? null,
+        permanentAddress: existingUser.permanentAddress ?? null,
+        bloodGroup: existingUser.bloodGroup ?? null,
+        pincode: existingUser.pincode ?? null,
+        dateOfBirth: existingUser.dateOfBirth ?? null,
+        emergencyNumber: existingUser.emergencyNumber ?? null,
+        occupation: existingUser.occupation ?? null,
+      },
+    };
+  }
+}
