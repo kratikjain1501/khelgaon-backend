@@ -1,14 +1,19 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
+  forwardRef,
 } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { and, count, desc, eq, gte, ilike, inArray, isNull, lte, or } from 'drizzle-orm';
 import { DatabaseService } from '../../../database/database.service';
 import { buildPaginatedMeta } from '../../../common/types/paginated-response.type';
 import {
   BOOKING_ALREADY_REJECTED_MESSAGE,
+  BOOKING_CHECKOUT_TOKEN_TYPE,
   BOOKING_DATE_PAST_MESSAGE,
   BOOKING_NOT_RESCHEDULABLE_MESSAGE,
   BOOKING_NOT_PENDING_MESSAGE,
@@ -49,6 +54,14 @@ import {
 import { AuthorizationService } from '../../auth/authorization.service';
 import { WorkflowActionService } from '../../workflow-action/workflow-action.service';
 import { OtpService } from '../../otp/otp.service';
+import {
+  buildCheckoutGatewayOrderId,
+  formatHdfcAmount,
+  paymentAmountsEqual,
+} from '../../payments/hdfc-payment-status.util';
+import { PaymentCheckoutService } from '../../payments/payment-checkout.service';
+import { PaymentsService } from '../../payments/payments.service';
+import { CompleteBookingAfterPaymentDto } from './dto/complete-booking-after-payment.dto';
 import { BookingSlotService } from '../slot/booking-slot.service';
 import { BookingSportService } from '../sport/booking-sport.service';
 import { BookingSportSubCategoryService } from '../sub-category/booking-sport-sub-category.service';
@@ -78,6 +91,22 @@ export type BookingFeeQuote = {
   requiresSubCategory: boolean;
 };
 
+type BookingCheckoutJwt = {
+  type: typeof BOOKING_CHECKOUT_TOKEN_TYPE;
+  orderId: string;
+  amount: string;
+  mobileNo: string;
+  aadharNo: string;
+  sportsId: number;
+  bookingDate: string;
+  slotId: number;
+};
+
+type PublicBookingPersistContext = {
+  feeQuote: BookingFeeQuote;
+  existingUser: (typeof user.$inferSelect) | null;
+};
+
 @Injectable()
 export class BookingsService {
   constructor(
@@ -88,6 +117,10 @@ export class BookingsService {
     private readonly otpService: OtpService,
     private readonly authorizationService: AuthorizationService,
     private readonly workflowActionService: WorkflowActionService,
+    @Inject(forwardRef(() => PaymentsService))
+    private readonly paymentsService: PaymentsService,
+    private readonly paymentCheckoutService: PaymentCheckoutService,
+    private readonly jwtService: JwtService,
   ) {}
 
   private readonly adminBookingSelectFields = {
@@ -232,22 +265,38 @@ export class BookingsService {
     return slotRecord;
   }
 
-  private async createPendingPaymentTransaction(
+  private async createBookingPaymentTransaction(
     userId: number,
     sportsId: number,
     totalFee: string,
     now: Date,
+    options?: {
+      status?: 'Pending' | 'Paid';
+      gatewayOrderId?: string;
+      gatewayResponse?: unknown;
+    },
   ) {
+    const status =
+      options?.status ?? (Number(totalFee) === 0 ? 'Paid' : 'Pending');
+
     const [createdTransaction] = await this.databaseService.db
       .insert(paymentTransaction)
       .values({
         transDate: now,
         userId,
-        status: 'Pending',
+        status,
+        amount: totalFee,
+        gatewayOrderId: options?.gatewayOrderId ?? null,
         response: JSON.stringify({
           source: 'booking',
           totalFee,
           bookingSportsId: sportsId,
+          ...(options?.gatewayOrderId
+            ? {
+                gatewayOrderId: options.gatewayOrderId,
+                gateway: options.gatewayResponse,
+              }
+            : {}),
         }),
         sportsId: null,
         isActive: 1,
@@ -576,16 +625,10 @@ export class BookingsService {
     };
   }
 
-  async createPublicBooking(
+  private async preparePublicBookingContext(
     dto: PublicCreateBookingDto,
     actingUser?: JwtPayload,
-  ) {
-    await this.otpService.consumeVerificationToken(
-      dto.verificationToken,
-      'booking',
-      dto.mobileNo,
-    );
-
+  ): Promise<PublicBookingPersistContext> {
     const sessionMobileNo = this.resolveSessionMobileConstraint(actingUser);
 
     const existingUser = await this.assertBookingAccess(
@@ -621,6 +664,56 @@ export class BookingsService {
       throw new ConflictException(SLOT_NOT_AVAILABLE_MESSAGE);
     }
 
+    return { feeQuote, existingUser };
+  }
+
+  private async findBookingFulfillmentByGatewayOrder(gatewayOrderId: string) {
+    const [paidTransaction] = await this.databaseService.db
+      .select()
+      .from(paymentTransaction)
+      .where(
+        and(
+          eq(paymentTransaction.gatewayOrderId, gatewayOrderId),
+          eq(paymentTransaction.status, 'Paid'),
+          eq(paymentTransaction.isDeleted, 0),
+        ),
+      )
+      .limit(1);
+
+    if (!paidTransaction) {
+      return null;
+    }
+
+    const [existingBooking] = await this.databaseService.db
+      .select()
+      .from(bookings)
+      .where(eq(bookings.transactionId, paidTransaction.transactionId))
+      .limit(1);
+
+    if (!existingBooking) {
+      return null;
+    }
+
+    return {
+      booking: existingBooking,
+      feeQuote: null,
+      userId: existingBooking.userId,
+      roleId: null,
+      sportsId: existingBooking.sportsId,
+      transactionId: paidTransaction.transactionId,
+      alreadyFulfilled: true as const,
+    };
+  }
+
+  private async persistPublicBooking(
+    dto: PublicCreateBookingDto,
+    context: PublicBookingPersistContext,
+    paymentCompletion?: {
+      gatewayOrderId: string;
+      gatewayResponse: unknown;
+    },
+  ) {
+    const { feeQuote, existingUser } = context;
     const now = new Date();
     let bookedUser = existingUser;
 
@@ -644,11 +737,18 @@ export class BookingsService {
 
     await this.ensureUserRole(bookedUser.userId, externalUserRoleId, now);
 
-    const pendingTransaction = await this.createPendingPaymentTransaction(
+    const paymentTransactionRecord = await this.createBookingPaymentTransaction(
       bookedUser.userId,
       feeQuote.sportsId,
       feeQuote.totalFee,
       now,
+      paymentCompletion
+        ? {
+            status: 'Paid',
+            gatewayOrderId: paymentCompletion.gatewayOrderId,
+            gatewayResponse: paymentCompletion.gatewayResponse,
+          }
+        : undefined,
     );
 
     if (bookedUser.roleId == null) {
@@ -666,9 +766,10 @@ export class BookingsService {
       };
     }
 
-    const forwardForApprovalId = await this.workflowActionService.resolveActionId(
-      WORKFLOW_ACTION_NAMES.FORWARD_FOR_APPROVAL,
-    );
+    const forwardForApprovalId =
+      await this.workflowActionService.resolveActionId(
+        WORKFLOW_ACTION_NAMES.FORWARD_FOR_APPROVAL,
+      );
 
     const [createdBooking] = await this.databaseService.db
       .insert(bookings)
@@ -679,8 +780,8 @@ export class BookingsService {
         slotId: dto.slotId,
         sportsId: feeQuote.sportsId,
         categoryId: feeQuote.categoryId ?? null,
-        transactionId: pendingTransaction.transactionId,
-        transactionStatus: pendingTransaction.status,
+        transactionId: paymentTransactionRecord.transactionId,
+        transactionStatus: paymentTransactionRecord.status,
         totalFee: feeQuote.totalFee,
         bookingDate: dto.bookingDate,
         status: forwardForApprovalId,
@@ -703,7 +804,298 @@ export class BookingsService {
       userId: bookedUser.userId,
       roleId: externalUserRoleId,
       sportsId: feeQuote.sportsId,
+      transactionId: paymentTransactionRecord.transactionId,
     };
+  }
+
+  async initiatePublicBookingPayment(
+    dto: PublicCreateBookingDto,
+    actingUser?: JwtPayload,
+  ) {
+    await this.otpService.validateVerificationToken(
+      dto.verificationToken,
+      'booking',
+      dto.mobileNo,
+    );
+
+    const context = await this.preparePublicBookingContext(dto, actingUser);
+    const amount = context.feeQuote.totalFee;
+
+    if (!this.paymentsService.isHdfcEnabled() || Number(amount) <= 0) {
+      await this.otpService.consumeVerificationToken(
+        dto.verificationToken,
+        'booking',
+        dto.mobileNo,
+      );
+      const saved = await this.persistPublicBooking(dto, context);
+      return {
+        paymentRequired: false,
+        amount,
+        ...saved,
+      };
+    }
+
+    await this.paymentCheckoutService.assertNoActiveDuplicate({
+      context: 'booking',
+      mobileNo: dto.mobileNo,
+      aadharNo: dto.aadharNo,
+      sportsId: dto.sportsId,
+      bookingDate: dto.bookingDate,
+    });
+
+    const orderId = buildCheckoutGatewayOrderId();
+    const expiresAt = new Date(Date.now() + 45 * 60 * 1000);
+
+    await this.paymentCheckoutService.createInitiatedCheckout({
+      gatewayOrderId: orderId,
+      context: 'booking',
+      amount: formatHdfcAmount(amount),
+      mobileNo: dto.mobileNo,
+      payload: dto as unknown as Record<string, unknown>,
+      expiresAt,
+    });
+
+    let session: Awaited<
+      ReturnType<PaymentsService['createDirectHdfcSession']>
+    >;
+
+    try {
+      session = await this.paymentsService.createDirectHdfcSession({
+        mobileNo: dto.mobileNo,
+        customerName: dto.name,
+        amount,
+        description: `Khelgaon booking — ${context.feeQuote.sportsName}`,
+        orderId,
+        udf1: 'booking',
+      });
+    } catch (error) {
+      const reason =
+        error instanceof Error ? error.message : 'HDFC session failed';
+      await this.paymentCheckoutService.markFailed(orderId, reason);
+      throw error;
+    }
+
+    await this.paymentCheckoutService.markOpenAfterSession(
+      orderId,
+      session.raw as Record<string, unknown>,
+    );
+
+    const checkoutToken = await this.jwtService.signAsync(
+      {
+        type: BOOKING_CHECKOUT_TOKEN_TYPE,
+        orderId: session.orderId,
+        amount: session.amount,
+        mobileNo: dto.mobileNo,
+        aadharNo: dto.aadharNo,
+        sportsId: dto.sportsId,
+        bookingDate: dto.bookingDate,
+        slotId: dto.slotId,
+      } satisfies BookingCheckoutJwt,
+      { expiresIn: '45m' as const },
+    );
+
+    return {
+      paymentRequired: true,
+      amount: session.amount,
+      orderId: session.orderId,
+      paymentUrl: session.paymentUrl,
+      checkoutToken,
+      feeQuote: context.feeQuote,
+    };
+  }
+
+  private coercePublicBookingCheckoutPayload(
+    payload: unknown,
+  ): PublicCreateBookingDto {
+    const raw = payload as Record<string, unknown>;
+
+    return {
+      verificationToken: String(raw.verificationToken ?? ''),
+      aadharNo: String(raw.aadharNo ?? ''),
+      mobileNo: String(raw.mobileNo ?? ''),
+      name: String(raw.name ?? ''),
+      sportsId: Number(raw.sportsId),
+      slotId: Number(raw.slotId),
+      bookingDate: String(raw.bookingDate ?? ''),
+      categoryId:
+        raw.categoryId === null || raw.categoryId === undefined
+          ? null
+          : Number(raw.categoryId),
+    };
+  }
+
+  async fulfillBookingFromCheckout(
+    gatewayOrderId: string,
+    gatewayResponse?: unknown,
+    actingUser?: JwtPayload,
+  ) {
+    const existingFulfillment =
+      await this.findBookingFulfillmentByGatewayOrder(gatewayOrderId);
+
+    if (existingFulfillment) {
+      await this.paymentCheckoutService.markCompletedIfOpen(
+        gatewayOrderId,
+        existingFulfillment.booking.bookingId,
+      );
+      return existingFulfillment;
+    }
+
+    const checkout =
+      await this.paymentCheckoutService.findByGatewayOrderId(gatewayOrderId);
+
+    if (!checkout) {
+      throw new NotFoundException(
+        'No server checkout record found for this payment order',
+      );
+    }
+
+    const checkoutState = this.paymentCheckoutService.assertCheckoutOpen(
+      checkout,
+      'booking',
+      { allowExpiredAfterPayment: true },
+    );
+
+    if (
+      checkoutState.alreadyCompleted &&
+      checkout.fulfillmentReferenceId != null
+    ) {
+      const [bookingRow] = await this.databaseService.db
+        .select()
+        .from(bookings)
+        .where(eq(bookings.bookingId, checkout.fulfillmentReferenceId))
+        .limit(1);
+
+      if (bookingRow) {
+        return {
+          booking: bookingRow,
+          feeQuote: null,
+          userId: bookingRow.userId,
+          roleId: null,
+          sportsId: bookingRow.sportsId,
+          transactionId: bookingRow.transactionId,
+          alreadyFulfilled: true as const,
+        };
+      }
+    }
+
+    const dto = this.coercePublicBookingCheckoutPayload(checkout.payload);
+
+    const gateway = await this.paymentsService.assertOrderChargedWithAmount(
+      gatewayOrderId,
+      checkout.mobileNo,
+      formatHdfcAmount(String(checkout.amount)),
+    );
+
+    this.paymentCheckoutService.assertAmountMatches(
+      checkout,
+      gateway.amount ?? String(checkout.amount),
+    );
+
+    const context = await this.preparePublicBookingContext(dto, actingUser);
+
+    if (!paymentAmountsEqual(context.feeQuote.totalFee, checkout.amount)) {
+      throw new BadRequestException(
+        'Booking fee has changed. Please start checkout again.',
+      );
+    }
+
+    await this.consumeOtpForPaidCheckout(
+      dto.verificationToken,
+      dto.mobileNo,
+    );
+
+    const saved = await this.persistPublicBooking(dto, context, {
+      gatewayOrderId,
+      gatewayResponse: gatewayResponse ?? gateway.gateway,
+    });
+
+    await this.paymentCheckoutService.markCompletedIfOpen(
+      gatewayOrderId,
+      saved.booking.bookingId,
+    );
+
+    return saved;
+  }
+
+  private async consumeOtpForPaidCheckout(
+    verificationToken: string,
+    mobileNo: string,
+  ) {
+    try {
+      await this.otpService.consumeVerificationToken(
+        verificationToken,
+        'booking',
+        mobileNo,
+      );
+    } catch (error) {
+      if (error instanceof UnauthorizedException) {
+        return;
+      }
+
+      throw error;
+    }
+  }
+
+  async completePublicBookingAfterPayment(
+    dto: CompleteBookingAfterPaymentDto,
+    actingUser?: JwtPayload,
+  ) {
+    if (dto.checkoutToken?.trim()) {
+      let payload: BookingCheckoutJwt;
+
+      try {
+        payload = await this.jwtService.verifyAsync<BookingCheckoutJwt>(
+          dto.checkoutToken,
+        );
+      } catch {
+        throw new UnauthorizedException('Booking checkout session expired');
+      }
+
+      if (payload.type !== BOOKING_CHECKOUT_TOKEN_TYPE) {
+        throw new UnauthorizedException('Invalid booking checkout token');
+      }
+
+      if (payload.orderId !== dto.orderId) {
+        throw new BadRequestException(
+          'Checkout token does not match payment order',
+        );
+      }
+    } else {
+      const checkout =
+        await this.paymentCheckoutService.findByGatewayOrderId(dto.orderId);
+
+      if (!checkout || checkout.context !== 'booking') {
+        throw new UnauthorizedException(
+          'Missing checkout session for this payment order',
+        );
+      }
+    }
+
+    return this.fulfillBookingFromCheckout(dto.orderId, undefined, actingUser);
+  }
+
+  async createPublicBooking(
+    dto: PublicCreateBookingDto,
+    actingUser?: JwtPayload,
+  ) {
+    await this.otpService.consumeVerificationToken(
+      dto.verificationToken,
+      'booking',
+      dto.mobileNo,
+    );
+
+    const context = await this.preparePublicBookingContext(dto, actingUser);
+
+    if (
+      this.paymentsService.isHdfcEnabled() &&
+      Number(context.feeQuote.totalFee) > 0
+    ) {
+      throw new BadRequestException(
+        'Use Pay & Book to complete payment before booking is saved.',
+      );
+    }
+
+    return this.persistPublicBooking(dto, context);
   }
 
   private mapBookingRecord(record: {

@@ -20,5 +20,43 @@ export default () => ({
       process.env.OTP_RESEND_COOLDOWN_SECONDS ?? '30',
       10,
     ),
+    msg91: {
+      authKey: process.env.MSG91_AUTH_KEY,
+      widgetId: process.env.MSG91_WIDGET_ID,
+      fetchTimeoutMs: parseInt(
+        process.env.MSG91_FETCH_TIMEOUT_MS ?? '30000',
+        10,
+      ),
+      preferIpv4: process.env.MSG91_PREFER_IPV4 !== 'false',
+    },
+  },
+  hdfcSmartGateway: {
+    enabled: process.env.HDFC_SMARTGATEWAY_ENABLED === 'true',
+    apiKey: process.env.HDFC_SMARTGATEWAY_API_KEY,
+    merchantId: process.env.HDFC_SMARTGATEWAY_MERCHANT_ID,
+    paymentPageClientId:
+      process.env.HDFC_SMARTGATEWAY_PAYMENT_PAGE_CLIENT_ID ?? 'hdfcmaster',
+    baseUrl:
+      process.env.HDFC_SMARTGATEWAY_BASE_URL ??
+      'https://smartgateway.hdfcuat.bank.in',
+    resellerId:
+      process.env.HDFC_SMARTGATEWAY_RESELLER_ID ?? 'hdfc_reseller',
+    responseKey: process.env.HDFC_SMARTGATEWAY_RESPONSE_KEY,
+    returnUrl:
+      process.env.HDFC_SMARTGATEWAY_RETURN_URL ??
+      `${process.env.FRONTEND_URL ?? 'http://localhost:5173'}/payment/return`,
+    requireWebhookSignature:
+      process.env.HDFC_SMARTGATEWAY_REQUIRE_WEBHOOK_SIGNATURE === 'true',
+    webhookUsername: process.env.HDFC_WEBHOOK_USERNAME,
+    webhookPassword: process.env.HDFC_WEBHOOK_PASSWORD,
+    webhookAllowedIps: process.env.HDFC_WEBHOOK_ALLOWED_IPS ?? '',
+    webhookReconcileStaleMinutes: parseInt(
+      process.env.HDFC_WEBHOOK_RECONCILE_STALE_MINUTES ?? '15',
+      10,
+    ),
+    fetchTimeoutMs: parseInt(
+      process.env.HDFC_SMARTGATEWAY_FETCH_TIMEOUT_MS ?? '30000',
+      10,
+    ),
   },
 });

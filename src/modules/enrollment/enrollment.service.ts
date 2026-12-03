@@ -2,15 +2,20 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
+  forwardRef,
 } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { and, count, desc, eq, gte, ilike, isNull, lte, or } from 'drizzle-orm';
 import { DatabaseService } from '../../database/database.service';
 import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
 import {
   AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE,
   ALREADY_ENROLLED_IN_SPORT_MESSAGE,
+  ENROLLMENT_CHECKOUT_TOKEN_TYPE,
   MEMBER_FEE_DISCOUNT_PERCENT,
   MOBILE_ALREADY_REGISTERED_MESSAGE,
   MOBILE_NEW_REGISTRATION_MESSAGE,
@@ -40,14 +45,23 @@ import { FeePeriodService } from '../fee-period/fee-period.service';
 import { SportsSubCategoryService } from '../sports-sub-category/sports-sub-category.service';
 import { SportsService } from '../sports/sports.service';
 import { UserService } from '../user/user.service';
+import { AuthService } from '../auth/auth.service';
 import { AuthorizationService } from '../auth/authorization.service';
 import { OtpService } from '../otp/otp.service';
+import {
+  buildCheckoutGatewayOrderId,
+  formatHdfcAmount,
+  paymentAmountsEqual,
+} from '../payments/hdfc-payment-status.util';
+import { PaymentCheckoutService } from '../payments/payment-checkout.service';
+import { PaymentsService } from '../payments/payments.service';
 import { UserDetailService } from '../user-detail/user-detail.service';
 import { CalculateEnrollmentFeesDto } from './dto/calculate-enrollment-fees.dto';
 import { CheckEnrollmentEligibilityDto } from './dto/check-enrollment-eligibility.dto';
 import { InitiateEnrollmentVerificationDto } from './dto/initiate-enrollment-verification.dto';
 import { CreateEnrollmentDto } from './dto/create-enrollment.dto';
 import { ListEnrollmentsQueryDto } from './dto/list-enrollments-query.dto';
+import { CompleteEnrollmentAfterPaymentDto } from './dto/complete-enrollment-after-payment.dto';
 import { PublicCreateEnrollmentDto } from './dto/public-create-enrollment.dto';
 import { ExtendEnrollmentEndDateDto } from './dto/extend-enrollment-end-date.dto';
 import { UpdateEnrollmentStatusDto } from './dto/update-enrollment-status.dto';
@@ -76,6 +90,24 @@ export type EnrollmentFeeQuote = {
   requiresSubCategory: boolean;
 };
 
+type EnrollmentCheckoutJwt = {
+  type: typeof ENROLLMENT_CHECKOUT_TOKEN_TYPE;
+  orderId: string;
+  amount: string;
+  mobileNo: string;
+  aadharNo: string;
+  sportsId: number;
+  periodId: number;
+  categoryId: number | null;
+};
+
+type PublicEnrollmentPersistContext = {
+  feeQuote: EnrollmentFeeQuote;
+  existingUser: (typeof user.$inferSelect) | null;
+  resolvedSlotId: number;
+  isSuperAdminActor: boolean;
+};
+
 @Injectable()
 export class EnrollmentService {
   constructor(
@@ -87,6 +119,11 @@ export class EnrollmentService {
     private readonly otpService: OtpService,
     private readonly userDetailService: UserDetailService,
     private readonly authorizationService: AuthorizationService,
+    private readonly authService: AuthService,
+    @Inject(forwardRef(() => PaymentsService))
+    private readonly paymentsService: PaymentsService,
+    private readonly paymentCheckoutService: PaymentCheckoutService,
+    private readonly jwtService: JwtService,
   ) {}
 
   private addMonths(date: Date, months: number) {
@@ -194,21 +231,37 @@ export class EnrollmentService {
       .where(and(...conditions));
   }
 
-  private async createPendingPaymentTransaction(
+  private async createEnrollmentPaymentTransaction(
     userId: number,
     sportsId: number,
     totalFee: string,
     now: Date,
+    options?: {
+      status?: 'Pending' | 'Paid';
+      gatewayOrderId?: string;
+      gatewayResponse?: unknown;
+    },
   ) {
+    const status =
+      options?.status ?? (Number(totalFee) === 0 ? 'Paid' : 'Pending');
+
     const [createdTransaction] = await this.databaseService.db
       .insert(paymentTransaction)
       .values({
         transDate: now,
         userId,
-        status: 'Pending',
+        status,
+        amount: totalFee,
+        gatewayOrderId: options?.gatewayOrderId ?? null,
         response: JSON.stringify({
           source: 'enrollment',
           totalFee,
+          ...(options?.gatewayOrderId
+            ? {
+                gatewayOrderId: options.gatewayOrderId,
+                gateway: options.gatewayResponse,
+              }
+            : {}),
         }),
         sportsId,
         isActive: 1,
@@ -457,6 +510,7 @@ export class EnrollmentService {
     return createdUserRole;
   }
 
+  /** Only confirmed (paid) enrollments block a new registration for the same sport. */
   private async isAlreadyEnrolledInSport(aadharNo: string, sportsId: number) {
     const [existingEnrollment] = await this.databaseService.db
       .select({ enrollmentId: enrollment.enrollmentId })
@@ -469,6 +523,7 @@ export class EnrollmentService {
           eq(enrollment.isDeleted, 0),
           eq(enrollment.isActive, 1),
           eq(enrollment.sportsId, sportsId),
+          eq(enrollment.transactionStatus, 'Paid'),
         ),
       )
       .limit(1);
@@ -720,16 +775,10 @@ export class EnrollmentService {
     );
   }
 
-  async createPublicEnrollment(
+  private async preparePublicEnrollmentContext(
     dto: PublicCreateEnrollmentDto,
     actingUser?: JwtPayload,
-  ) {
-    await this.otpService.consumeVerificationToken(
-      dto.verificationToken,
-      'enrollment',
-      dto.mobileNo,
-    );
-
+  ): Promise<PublicEnrollmentPersistContext> {
     const isSuperAdminActor = this.isSuperAdminActor(actingUser);
 
     if (
@@ -785,6 +834,51 @@ export class EnrollmentService {
       }
     }
 
+    const availableSlots = await this.getActiveSlotsForSport(
+      feeQuote.sportsId,
+      feeQuote.categoryId,
+    );
+
+    let resolvedSlotId: number;
+
+    if (dto.slotId !== undefined && dto.slotId !== null) {
+      await this.validateEnrollmentSlot(
+        dto.slotId,
+        feeQuote.sportsId,
+        feeQuote.categoryId,
+      );
+      resolvedSlotId = dto.slotId;
+    } else if (availableSlots.length === 1) {
+      resolvedSlotId = availableSlots[0].slotId;
+    } else if (availableSlots.length > 1) {
+      throw new BadRequestException(
+        'Slot is required for the selected sport',
+      );
+    } else {
+      throw new BadRequestException(
+        'No time slot is configured for the selected sport',
+      );
+    }
+
+    return {
+      feeQuote,
+      existingUser,
+      resolvedSlotId,
+      isSuperAdminActor,
+    };
+  }
+
+  private async persistPublicEnrollment(
+    dto: PublicCreateEnrollmentDto,
+    context: PublicEnrollmentPersistContext,
+    paymentCompletion?: {
+      gatewayOrderId: string;
+      gatewayResponse: unknown;
+    },
+  ) {
+    const { feeQuote, existingUser, resolvedSlotId, isSuperAdminActor } =
+      context;
+
     const now = new Date();
     const startDate = this.formatDate(now);
     const endDate = this.formatDate(this.addMonths(now, feeQuote.months));
@@ -824,37 +918,18 @@ export class EnrollmentService {
 
     await this.ensureStudentUserRole(enrolledUser.userId, studentRoleId, now);
 
-    const availableSlots = await this.getActiveSlotsForSport(
-      feeQuote.sportsId,
-      feeQuote.categoryId,
-    );
-
-    let resolvedSlotId: number;
-
-    if (dto.slotId !== undefined && dto.slotId !== null) {
-      await this.validateEnrollmentSlot(
-        dto.slotId,
-        feeQuote.sportsId,
-        feeQuote.categoryId,
-      );
-      resolvedSlotId = dto.slotId;
-    } else if (availableSlots.length === 1) {
-      resolvedSlotId = availableSlots[0].slotId;
-    } else if (availableSlots.length > 1) {
-      throw new BadRequestException(
-        'Slot is required for the selected sport',
-      );
-    } else {
-      throw new BadRequestException(
-        'No time slot is configured for the selected sport',
-      );
-    }
-
-    const pendingTransaction = await this.createPendingPaymentTransaction(
+    const paymentTransactionRecord = await this.createEnrollmentPaymentTransaction(
       enrolledUser.userId,
       feeQuote.sportsId,
       feeQuote.totalFee,
       now,
+      paymentCompletion
+        ? {
+            status: 'Paid',
+            gatewayOrderId: paymentCompletion.gatewayOrderId,
+            gatewayResponse: paymentCompletion.gatewayResponse,
+          }
+        : undefined,
     );
 
     if (enrolledUser.roleId == null) {
@@ -882,8 +957,8 @@ export class EnrollmentService {
         periodId: feeQuote.periodId,
         sportsId: feeQuote.sportsId,
         categoryId: feeQuote.categoryId ?? null,
-        transactionId: pendingTransaction.transactionId,
-        transactionStatus: pendingTransaction.status,
+        transactionId: paymentTransactionRecord.transactionId,
+        transactionStatus: paymentTransactionRecord.status,
         remarks:
           isSuperAdminActor && feeQuote.adminDiscountApplied
             ? `Super Admin discount: Rs ${feeQuote.adminDiscountAmount}`
@@ -906,7 +981,386 @@ export class EnrollmentService {
       userId: enrolledUser.userId,
       roleId: studentRoleId,
       sportsId: feeQuote.sportsId,
+      transactionId: paymentTransactionRecord.transactionId,
     };
+  }
+
+  private async findEnrollmentFulfillmentByGatewayOrder(gatewayOrderId: string) {
+    const [paidTransaction] = await this.databaseService.db
+      .select()
+      .from(paymentTransaction)
+      .where(
+        and(
+          eq(paymentTransaction.gatewayOrderId, gatewayOrderId),
+          eq(paymentTransaction.status, 'Paid'),
+          eq(paymentTransaction.isDeleted, 0),
+        ),
+      )
+      .limit(1);
+
+    if (!paidTransaction) {
+      return null;
+    }
+
+    const [existingEnrollment] = await this.databaseService.db
+      .select()
+      .from(enrollment)
+      .where(
+        and(
+          eq(enrollment.transactionId, paidTransaction.transactionId),
+          eq(enrollment.isDeleted, 0),
+        ),
+      )
+      .limit(1);
+
+    if (!existingEnrollment) {
+      return null;
+    }
+
+    return {
+      enrollment: existingEnrollment,
+      feeQuote: null,
+      userId: existingEnrollment.userId,
+      roleId: null,
+      sportsId: existingEnrollment.sportsId,
+      transactionId: paidTransaction.transactionId,
+      alreadyFulfilled: true as const,
+    };
+  }
+
+  async initiatePublicEnrollmentPayment(
+    dto: PublicCreateEnrollmentDto,
+    actingUser?: JwtPayload,
+  ) {
+    await this.otpService.validateVerificationToken(
+      dto.verificationToken,
+      'enrollment',
+      dto.mobileNo,
+    );
+
+    const context = await this.preparePublicEnrollmentContext(dto, actingUser);
+    const amount = context.feeQuote.totalFee;
+
+    if (!this.paymentsService.isHdfcEnabled() || Number(amount) <= 0) {
+      await this.otpService.consumeVerificationToken(
+        dto.verificationToken,
+        'enrollment',
+        dto.mobileNo,
+      );
+      const saved = await this.persistPublicEnrollment(dto, context);
+      return {
+        paymentRequired: false,
+        amount,
+        ...saved,
+      };
+    }
+
+    await this.paymentCheckoutService.assertNoActiveDuplicate({
+      context: 'enrollment',
+      mobileNo: dto.mobileNo,
+      aadharNo: dto.aadharNo,
+      sportsId: dto.sportsId,
+    });
+
+    const orderId = buildCheckoutGatewayOrderId();
+    const expiresAt = new Date(Date.now() + 45 * 60 * 1000);
+
+    await this.paymentCheckoutService.createInitiatedCheckout({
+      gatewayOrderId: orderId,
+      context: 'enrollment',
+      amount: formatHdfcAmount(amount),
+      mobileNo: dto.mobileNo,
+      payload: dto as unknown as Record<string, unknown>,
+      expiresAt,
+    });
+
+    let session: Awaited<
+      ReturnType<PaymentsService['createDirectHdfcSession']>
+    >;
+
+    try {
+      session = await this.paymentsService.createDirectHdfcSession({
+        mobileNo: dto.mobileNo,
+        customerName: dto.name,
+        amount,
+        description: `Khelgaon enrollment — ${context.feeQuote.sportsName}`,
+        orderId,
+        udf1: 'enrollment',
+      });
+    } catch (error) {
+      const reason =
+        error instanceof Error ? error.message : 'HDFC session failed';
+      await this.paymentCheckoutService.markFailed(orderId, reason);
+      throw error;
+    }
+
+    await this.paymentCheckoutService.markOpenAfterSession(
+      orderId,
+      session.raw as Record<string, unknown>,
+    );
+
+    const checkoutToken = await this.jwtService.signAsync(
+      {
+        type: ENROLLMENT_CHECKOUT_TOKEN_TYPE,
+        orderId: session.orderId,
+        amount: session.amount,
+        mobileNo: dto.mobileNo,
+        aadharNo: dto.aadharNo,
+        sportsId: dto.sportsId,
+        periodId: dto.periodId,
+        categoryId: dto.categoryId ?? null,
+      } satisfies EnrollmentCheckoutJwt,
+      { expiresIn: '45m' as const },
+    );
+
+    return {
+      paymentRequired: true,
+      amount: session.amount,
+      orderId: session.orderId,
+      paymentUrl: session.paymentUrl,
+      checkoutToken,
+      feeQuote: context.feeQuote,
+    };
+  }
+
+  private coercePublicEnrollmentCheckoutPayload(
+    payload: unknown,
+  ): PublicCreateEnrollmentDto {
+    const raw = payload as Record<string, unknown>;
+
+    return {
+      verificationToken: String(raw.verificationToken ?? ''),
+      aadharNo: String(raw.aadharNo ?? ''),
+      mobileNo: String(raw.mobileNo ?? ''),
+      name: String(raw.name ?? ''),
+      fatherName: String(raw.fatherName ?? ''),
+      correspondenceAddress: String(raw.correspondenceAddress ?? ''),
+      permanentAddress: String(raw.permanentAddress ?? ''),
+      bloodGroup: String(raw.bloodGroup ?? ''),
+      pincode: String(raw.pincode ?? ''),
+      dateOfBirth: String(raw.dateOfBirth ?? ''),
+      emergencyNumber: String(raw.emergencyNumber ?? ''),
+      occupation: String(raw.occupation ?? ''),
+      sportsId: Number(raw.sportsId),
+      periodId: Number(raw.periodId),
+      slotId: Number(raw.slotId),
+      categoryId:
+        raw.categoryId === null || raw.categoryId === undefined
+          ? null
+          : Number(raw.categoryId),
+      adminDiscountAmount:
+        raw.adminDiscountAmount === null ||
+        raw.adminDiscountAmount === undefined
+          ? undefined
+          : Number(raw.adminDiscountAmount),
+    };
+  }
+
+  async fulfillEnrollmentFromCheckout(
+    gatewayOrderId: string,
+    gatewayResponse?: unknown,
+    actingUser?: JwtPayload,
+  ) {
+    const existingFulfillment =
+      await this.findEnrollmentFulfillmentByGatewayOrder(gatewayOrderId);
+
+    if (existingFulfillment) {
+      await this.paymentCheckoutService.markCompletedIfOpen(
+        gatewayOrderId,
+        existingFulfillment.enrollment.enrollmentId,
+      );
+      return existingFulfillment;
+    }
+
+    const checkout =
+      await this.paymentCheckoutService.findByGatewayOrderId(gatewayOrderId);
+
+    if (!checkout) {
+      throw new NotFoundException(
+        'No server checkout record found for this payment order',
+      );
+    }
+
+    const checkoutState = this.paymentCheckoutService.assertCheckoutOpen(
+      checkout,
+      'enrollment',
+      { allowExpiredAfterPayment: true },
+    );
+
+    if (
+      checkoutState.alreadyCompleted &&
+      checkout.fulfillmentReferenceId != null
+    ) {
+      const [enrollmentRow] = await this.databaseService.db
+        .select()
+        .from(enrollment)
+        .where(eq(enrollment.enrollmentId, checkout.fulfillmentReferenceId))
+        .limit(1);
+
+      if (enrollmentRow) {
+        return {
+          enrollment: enrollmentRow,
+          feeQuote: null,
+          userId: enrollmentRow.userId,
+          roleId: null,
+          sportsId: enrollmentRow.sportsId,
+          transactionId: enrollmentRow.transactionId,
+          alreadyFulfilled: true as const,
+        };
+      }
+    }
+
+    const dto = this.coercePublicEnrollmentCheckoutPayload(checkout.payload);
+
+    const gateway = await this.paymentsService.assertOrderChargedWithAmount(
+      gatewayOrderId,
+      checkout.mobileNo,
+      formatHdfcAmount(String(checkout.amount)),
+    );
+
+    this.paymentCheckoutService.assertAmountMatches(
+      checkout,
+      gateway.amount ?? String(checkout.amount),
+    );
+
+    const context = await this.preparePublicEnrollmentContext(dto, actingUser);
+
+    if (!paymentAmountsEqual(context.feeQuote.totalFee, checkout.amount)) {
+      throw new BadRequestException(
+        'Enrollment fee has changed. Please start checkout again.',
+      );
+    }
+
+    // OTP was already validated at checkout; gateway CHARGED is the payment proof.
+    await this.consumeOtpForPaidCheckout(
+      dto.verificationToken,
+      'enrollment',
+      dto.mobileNo,
+    );
+
+    const saved = await this.persistPublicEnrollment(dto, context, {
+      gatewayOrderId,
+      gatewayResponse: gatewayResponse ?? gateway.gateway,
+    });
+
+    await this.paymentCheckoutService.markCompletedIfOpen(
+      gatewayOrderId,
+      saved.enrollment.enrollmentId,
+    );
+
+    return saved;
+  }
+
+  private async consumeOtpForPaidCheckout(
+    verificationToken: string,
+    purpose: 'enrollment',
+    mobileNo: string,
+  ) {
+    try {
+      await this.otpService.consumeVerificationToken(
+        verificationToken,
+        purpose,
+        mobileNo,
+      );
+    } catch (error) {
+      if (error instanceof UnauthorizedException) {
+        // OTP JWT may expire before the 45m checkout window; CHARGED payment is sufficient.
+        return;
+      }
+
+      throw error;
+    }
+  }
+
+  async completePublicEnrollmentAfterPayment(
+    dto: CompleteEnrollmentAfterPaymentDto,
+    actingUser?: JwtPayload,
+  ) {
+    if (dto.checkoutToken?.trim()) {
+      let payload: EnrollmentCheckoutJwt;
+
+      try {
+        payload = await this.jwtService.verifyAsync<EnrollmentCheckoutJwt>(
+          dto.checkoutToken,
+        );
+      } catch {
+        throw new UnauthorizedException('Enrollment checkout session expired');
+      }
+
+      if (payload.type !== ENROLLMENT_CHECKOUT_TOKEN_TYPE) {
+        throw new UnauthorizedException('Invalid enrollment checkout token');
+      }
+
+      if (payload.orderId !== dto.orderId) {
+        throw new BadRequestException(
+          'Checkout token does not match payment order',
+        );
+      }
+    } else {
+      const checkout =
+        await this.paymentCheckoutService.findByGatewayOrderId(dto.orderId);
+
+      if (!checkout || checkout.context !== 'enrollment') {
+        throw new UnauthorizedException(
+          'Missing checkout session for this payment order',
+        );
+      }
+    }
+
+    const saved = await this.fulfillEnrollmentFromCheckout(
+      dto.orderId,
+      undefined,
+      actingUser,
+    );
+
+    const sessionMobile =
+      saved.enrollment.mobileNo ??
+      (await this.paymentCheckoutService.findByGatewayOrderId(dto.orderId))
+        ?.mobileNo;
+
+    if (!sessionMobile) {
+      throw new BadRequestException(
+        'Unable to resolve mobile for login after payment',
+      );
+    }
+
+    const auth = await this.authService.issueOtpStyleSessionForUser(
+      saved.userId,
+      sessionMobile,
+    );
+
+    return {
+      enrollment: saved.enrollment,
+      feeQuote: saved.feeQuote,
+      userId: saved.userId,
+      transactionId: saved.transactionId,
+      accessToken: auth.accessToken,
+      user: auth.user,
+    };
+  }
+
+  async createPublicEnrollment(
+    dto: PublicCreateEnrollmentDto,
+    actingUser?: JwtPayload,
+  ) {
+    await this.otpService.consumeVerificationToken(
+      dto.verificationToken,
+      'enrollment',
+      dto.mobileNo,
+    );
+
+    const context = await this.preparePublicEnrollmentContext(dto, actingUser);
+
+    if (
+      this.paymentsService.isHdfcEnabled() &&
+      Number(context.feeQuote.totalFee) > 0
+    ) {
+      throw new BadRequestException(
+        'Use Pay & Enroll to complete payment before enrollment is saved.',
+      );
+    }
+
+    return this.persistPublicEnrollment(dto, context);
   }
 
   async create(dto: CreateEnrollmentDto) {

@@ -8,5 +8,6 @@ export const otpSession = pgTable('otp_session', {
   verifiedAt: timestamp('verified_at', { withTimezone: true }),
   consumedAt: timestamp('consumed_at', { withTimezone: true }),
   attemptCount: integer('attempt_count').default(0).notNull(),
+  providerRequestId: text('provider_request_id'),
   createdOn: timestamp('created_on', { withTimezone: true }),
 });

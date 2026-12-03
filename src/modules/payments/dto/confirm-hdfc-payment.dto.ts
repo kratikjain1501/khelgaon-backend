@@ -1,0 +1,23 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString, Matches } from 'class-validator';
+import { TrimString } from '../../../common/decorators/trim-string.decorator';
+
+export class ConfirmHdfcPaymentQueryDto {
+  @ApiPropertyOptional({ description: 'Gateway order id from return payload' })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  orderId?: string;
+
+  @ApiProperty({ example: '8302207268' })
+  @TrimString()
+  @IsString()
+  @Matches(/^\d{10}$/, { message: 'mobileNo must be a 10-digit number' })
+  mobileNo: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  order_id?: string;
+}

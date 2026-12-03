@@ -24,6 +24,13 @@
       "breakpoints": true
     },
     {
+      "idx": 3,
+      "version": "7",
+      "when": 1780092000000,
+      "tag": "0003_user_role",
+      "breakpoints": true
+    },
+    {
       "idx": 4,
       "version": "7",
       "when": 1780093000000,
@@ -161,6 +168,41 @@
       "version": "7",
       "when": 1780112000000,
       "tag": "0023_workflow_action_code",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1780113000000,
+      "tag": "0024_otp_session_provider_request_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1780114000000,
+      "tag": "0025_payment_gateway_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1780115000000,
+      "tag": "0026_payment_checkout",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1780116000000,
+      "tag": "0027_payment_checkout_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1780117000000,
+      "tag": "0028_payment_webhook_events",
       "breakpoints": true
     }
   ]

@@ -4,6 +4,11 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { OtpController } from './otp.controller';
 import { OtpService } from './otp.service';
 import { FixedOtpDeliveryProvider } from './providers/fixed-otp-delivery.provider';
+import { Msg91OtpDeliveryProvider } from './providers/msg91-otp-delivery.provider';
+import {
+  OTP_DELIVERY_PROVIDER,
+  OtpDeliveryProvider,
+} from './providers/otp-delivery.provider';
 
 @Module({
   imports: [
@@ -19,7 +24,23 @@ import { FixedOtpDeliveryProvider } from './providers/fixed-otp-delivery.provide
     }),
   ],
   controllers: [OtpController],
-  providers: [OtpService, FixedOtpDeliveryProvider],
+  providers: [
+    OtpService,
+    FixedOtpDeliveryProvider,
+    Msg91OtpDeliveryProvider,
+    {
+      provide: OTP_DELIVERY_PROVIDER,
+      inject: [ConfigService, FixedOtpDeliveryProvider, Msg91OtpDeliveryProvider],
+      useFactory: (
+        configService: ConfigService,
+        fixedProvider: FixedOtpDeliveryProvider,
+        msg91Provider: Msg91OtpDeliveryProvider,
+      ): OtpDeliveryProvider => {
+        const provider = configService.get<string>('otp.provider', 'fixed');
+        return provider === 'msg91' ? msg91Provider : fixedProvider;
+      },
+    },
+  ],
   exports: [OtpService],
 })
 export class OtpModule {}

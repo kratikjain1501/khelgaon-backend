@@ -11,6 +11,7 @@ import { FeesModule } from './modules/fees/fees.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { HealthModule } from './modules/health/health.module';
 import { PaymentTransactionModule } from './modules/payment-transaction/payment-transaction.module';
+import { PaymentsModule } from './modules/payments/payments.module';
 import { RoleModule } from './modules/role/role.module';
 import { SlotModule } from './modules/slot/slot.module';
 import { SportsModule } from './modules/sports/sports.module';
@@ -37,6 +38,7 @@ import { WorkflowActionModule } from './modules/workflow-action/workflow-action.
     FeesModule,
     UserModule,
     PaymentTransactionModule,
+    PaymentsModule,
     EnrollmentModule,
     BookingModule,
     WorkflowActionModule,

@@ -15,3 +15,5 @@ export const BOOKING_NOT_RESCHEDULABLE_MESSAGE =
 
 export const BOOKING_ALREADY_REJECTED_MESSAGE =
   'This booking has already been rejected';
+
+export const BOOKING_CHECKOUT_TOKEN_TYPE = 'booking_checkout';

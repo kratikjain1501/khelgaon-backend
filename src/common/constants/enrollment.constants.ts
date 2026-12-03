@@ -16,3 +16,5 @@ export const MOBILE_NEW_REGISTRATION_MESSAGE =
   'OTP sent to your mobile number. After verification, enter student Aadhar and other details.';
 
 export const MEMBER_FEE_DISCOUNT_PERCENT = 50;
+
+export const ENROLLMENT_CHECKOUT_TOKEN_TYPE = 'enrollment_checkout';

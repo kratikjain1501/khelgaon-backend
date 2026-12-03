@@ -1,6 +1,9 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
+import { JwtModule } from '@nestjs/jwt';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthModule } from '../../auth/auth.module';
 import { OtpModule } from '../../otp/otp.module';
+import { PaymentsModule } from '../../payments/payments.module';
 import { BookingSlotModule } from '../slot/booking-slot.module';
 import { BookingSportModule } from '../sport/booking-sport.module';
 import { BookingSportSubCategoryModule } from '../sub-category/booking-sport-sub-category.module';
@@ -10,8 +13,19 @@ import { BookingsService } from './bookings.service';
 
 @Module({
   imports: [
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        secret: configService.get<string>(
+          'jwt.secret',
+          'khelgaon-dev-secret-change-in-production',
+        ),
+      }),
+    }),
     AuthModule,
     OtpModule,
+    forwardRef(() => PaymentsModule),
     BookingSportModule,
     BookingSportSubCategoryModule,
     BookingSlotModule,
@@ -19,5 +33,6 @@ import { BookingsService } from './bookings.service';
   ],
   controllers: [BookingsController],
   providers: [BookingsService],
+  exports: [BookingsService],
 })
 export class BookingsModule {}

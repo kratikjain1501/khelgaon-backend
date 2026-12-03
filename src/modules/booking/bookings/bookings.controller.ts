@@ -22,6 +22,7 @@ import { CalculateBookingFeesDto } from './dto/calculate-booking-fees.dto';
 import { CheckSlotAvailabilityDto } from './dto/check-slot-availability.dto';
 import { InitiateBookingVerificationDto } from './dto/initiate-booking-verification.dto';
 import { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
+import { CompleteBookingAfterPaymentDto } from './dto/complete-booking-after-payment.dto';
 import { PublicCreateBookingDto } from './dto/public-create-booking.dto';
 import { ApproveBookingDto } from './dto/approve-booking.dto';
 import { RejectBookingDto } from './dto/reject-booking.dto';
@@ -59,12 +60,40 @@ export class BookingsController {
 
   @Post('public')
   @UseGuards(OptionalJwtAuthGuard)
-  @ApiOperation({ summary: 'Submit a public booking' })
+  @ApiOperation({ summary: 'Submit a public booking (free or HDFC off)' })
   createPublic(
     @Body() dto: PublicCreateBookingDto,
     @Req() req: { user?: JwtPayload },
   ) {
     return this.bookingsService.createPublicBooking(dto, req.user);
+  }
+
+  @Post('public/checkout')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary:
+      'Start booking payment (no DB booking until payment succeeds)',
+  })
+  checkoutPublic(
+    @Body() dto: PublicCreateBookingDto,
+    @Req() req: { user?: JwtPayload },
+  ) {
+    return this.bookingsService.initiatePublicBookingPayment(dto, req.user);
+  }
+
+  @Post('public/complete')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary: 'Finalize booking after successful HDFC payment',
+  })
+  completePublicAfterPayment(
+    @Body() dto: CompleteBookingAfterPaymentDto,
+    @Req() req: { user?: JwtPayload },
+  ) {
+    return this.bookingsService.completePublicBookingAfterPayment(
+      dto,
+      req.user,
+    );
   }
 
   @Post('check-slot-availability')

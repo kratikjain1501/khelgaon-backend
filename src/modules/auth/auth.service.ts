@@ -101,6 +101,43 @@ export class AuthService {
     return this.signSession(record, 'password', roles);
   }
 
+  /** After successful paid enrollment/booking (gateway verified on server). */
+  async issueOtpStyleSessionForUser(userId: number, sessionMobileNo: string) {
+    const [record] = await this.databaseService.db
+      .select({
+        userId: user.userId,
+        username: user.username,
+        name: user.name,
+        mobileNo: user.mobileNo,
+        isActive: user.isActive,
+        isDeleted: user.isDeleted,
+      })
+      .from(user)
+      .where(and(eq(user.userId, userId), eq(user.isDeleted, 0)))
+      .limit(1);
+
+    if (!record || record.isActive !== 1) {
+      throw new UnauthorizedException('User account is not active');
+    }
+
+    const roles = await this.authorizationService.resolveRolesForUser(userId);
+
+    if (roles.length === 0) {
+      throw new UnauthorizedException('No roles assigned to this account');
+    }
+
+    const linkedUsers =
+      await this.authorizationService.findLinkedUsersByMobile(sessionMobileNo);
+
+    return this.signSession(
+      record,
+      'otp',
+      roles,
+      sessionMobileNo,
+      linkedUsers.length,
+    );
+  }
+
   async loginWithOtp(dto: LoginWithOtpDto) {
     const verification = await this.otpService.consumeVerificationToken(
       dto.verificationToken,

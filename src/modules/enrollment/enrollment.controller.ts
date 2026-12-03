@@ -24,6 +24,7 @@ import { CheckEnrollmentEligibilityDto } from './dto/check-enrollment-eligibilit
 import { InitiateEnrollmentVerificationDto } from './dto/initiate-enrollment-verification.dto';
 import { CreateEnrollmentDto } from './dto/create-enrollment.dto';
 import { ListEnrollmentsQueryDto } from './dto/list-enrollments-query.dto';
+import { CompleteEnrollmentAfterPaymentDto } from './dto/complete-enrollment-after-payment.dto';
 import { PublicCreateEnrollmentDto } from './dto/public-create-enrollment.dto';
 import { ExtendEnrollmentEndDateDto } from './dto/extend-enrollment-end-date.dto';
 import { UpdateEnrollmentStatusDto } from './dto/update-enrollment-status.dto';
@@ -77,6 +78,37 @@ export class EnrollmentController {
     @Req() req: { user?: JwtPayload },
   ) {
     return this.enrollmentService.createPublicEnrollment(dto, req.user);
+  }
+
+  @Post('public/checkout')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary:
+      'Start enrollment payment (no DB enrollment until payment succeeds)',
+  })
+  checkoutPublic(
+    @Body() dto: PublicCreateEnrollmentDto,
+    @Req() req: { user?: JwtPayload },
+  ) {
+    return this.enrollmentService.initiatePublicEnrollmentPayment(
+      dto,
+      req.user,
+    );
+  }
+
+  @Post('public/complete')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary: 'Finalize enrollment after successful HDFC payment',
+  })
+  completePublicAfterPayment(
+    @Body() dto: CompleteEnrollmentAfterPaymentDto,
+    @Req() req: { user?: JwtPayload },
+  ) {
+    return this.enrollmentService.completePublicEnrollmentAfterPayment(
+      dto,
+      req.user,
+    );
   }
 
   @Get('my')

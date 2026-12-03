@@ -11,11 +11,11 @@ export class VerifyOtpDto {
   @Matches(/^\d{10}$/, { message: 'mobileNo must be a 10-digit number' })
   mobileNo: string;
 
-  @ApiProperty({ example: '123456' })
+  @ApiProperty({ example: '7320', description: 'OTP digits from SMS (4–8)' })
   @TrimString()
   @IsString()
-  @Length(6, 6)
-  @Matches(/^\d{6}$/, { message: 'otp must be a 6-digit number' })
+  @Length(4, 8)
+  @Matches(/^\d{4,8}$/, { message: 'otp must be 4 to 8 digits' })
   otp: string;
 
   @ApiProperty({ example: 'login', enum: OTP_PURPOSES })

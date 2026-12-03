@@ -1,0 +1,1 @@
+ALTER TABLE "otp_session" ADD COLUMN IF NOT EXISTS "provider_request_id" text;

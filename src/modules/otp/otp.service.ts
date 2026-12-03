@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -14,7 +15,8 @@ import { DatabaseService } from '../../database/database.service';
 import { otpSession } from '../../database/schema';
 import { SendOtpDto } from './dto/send-otp.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
-import { FixedOtpDeliveryProvider } from './providers/fixed-otp-delivery.provider';
+import { OTP_DELIVERY_PROVIDER } from './providers/otp-delivery.provider';
+import type { OtpDeliveryProvider } from './providers/otp-delivery.provider';
 
 export type OtpVerificationPayload = {
   type: typeof OTP_VERIFICATION_TOKEN_TYPE;
@@ -29,7 +31,8 @@ export class OtpService {
     private readonly databaseService: DatabaseService,
     private readonly configService: ConfigService,
     private readonly jwtService: JwtService,
-    private readonly otpDeliveryProvider: FixedOtpDeliveryProvider,
+    @Inject(OTP_DELIVERY_PROVIDER)
+    private readonly otpDeliveryProvider: OtpDeliveryProvider,
   ) {}
 
   private getExpirySeconds() {
@@ -92,21 +95,24 @@ export class OtpService {
     }
 
     const expiresAt = new Date(now.getTime() + this.getExpirySeconds() * 1000);
-    const code = this.otpDeliveryProvider.generateCode();
+
+    const sendResult = await this.otpDeliveryProvider.sendOtp(
+      dto.mobileNo,
+      dto.purpose,
+    );
 
     await this.databaseService.db.insert(otpSession).values({
       mobileNo: dto.mobileNo,
       purpose: dto.purpose,
       expiresAt,
+      providerRequestId: sendResult.providerRequestId ?? null,
       createdOn: now,
     });
-
-    await this.otpDeliveryProvider.sendOtp(dto.mobileNo, code, dto.purpose);
 
     return {
       message: 'OTP sent successfully',
       expiresInSeconds: this.getExpirySeconds(),
-      provider: this.configService.get<string>('otp.provider', 'fixed'),
+      provider: this.otpDeliveryProvider.providerName,
     };
   }
 
@@ -129,8 +135,11 @@ export class OtpService {
       );
     }
 
-    const expectedCode = this.otpDeliveryProvider.generateCode();
-    const isValid = this.otpDeliveryProvider.verifyCode(dto.otp, expectedCode);
+    const isValid = await this.otpDeliveryProvider.verifyOtp({
+      mobileNo: dto.mobileNo,
+      otp: dto.otp,
+      providerRequestId: session.providerRequestId,
+    });
     const now = new Date();
 
     await this.databaseService.db
