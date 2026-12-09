@@ -44,7 +44,7 @@ export default () => ({
     responseKey: process.env.HDFC_SMARTGATEWAY_RESPONSE_KEY,
     returnUrl:
       process.env.HDFC_SMARTGATEWAY_RETURN_URL ??
-      `${process.env.FRONTEND_URL ?? 'http://localhost:5173'}/payment/return`,
+      `http://localhost:${process.env.PORT ?? '3000'}/api/payments/hdfc/return`,
     requireWebhookSignature:
       process.env.HDFC_SMARTGATEWAY_REQUIRE_WEBHOOK_SIGNATURE === 'true',
     webhookUsername: process.env.HDFC_WEBHOOK_USERNAME,

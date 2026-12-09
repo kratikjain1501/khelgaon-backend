@@ -1,5 +1,5 @@
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
@@ -43,6 +43,12 @@ async function bootstrap() {
   const port = configService.get<number>('port', 3000);
 
   await app.listen(port);
+
+  const logger = new Logger('Bootstrap');
+  logger.log(`Khelgaon API listening on http://localhost:${port}/api`);
+  logger.log(
+    `HDFC return URL → http://localhost:${port}/api/payments/hdfc/return`,
+  );
 }
 
 bootstrap();

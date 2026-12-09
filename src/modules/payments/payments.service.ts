@@ -629,8 +629,7 @@ export class PaymentsService {
     const { firstName, lastName } = splitCustomerName(dto.customerName);
     const returnUrl = this.configService.get<string>(
       'hdfcSmartGateway.returnUrl',
-      'http://localhost:5173/payment/return',
-    );
+    )!;
     const now = new Date();
 
     const session = await this.hdfcClient.createPaymentSession({
@@ -709,8 +708,7 @@ export class PaymentsService {
     const { firstName, lastName } = splitCustomerName(input.customerName);
     const returnUrl = this.configService.get<string>(
       'hdfcSmartGateway.returnUrl',
-      'http://localhost:5173/payment/return',
-    );
+    )!;
 
     const session = await this.hdfcClient.createPaymentSession({
       orderId,

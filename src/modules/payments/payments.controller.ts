@@ -1,4 +1,5 @@
 import {
+  All,
   Body,
   Controller,
   Get,
@@ -59,18 +60,15 @@ export class PaymentsController {
     return this.paymentsService.confirmFromReturn(query);
   }
 
-  @Get('hdfc/return')
-  @Post('hdfc/return')
+  @All('hdfc/return')
   @ApiOperation({
     summary:
       'HDFC browser return URL (accepts GET/POST, redirects to frontend)',
   })
-  async hdfcReturn(
-    @Query() query: Record<string, string | undefined>,
-    @Body() body: Record<string, unknown> | undefined,
-    @Res() res: Response,
-  ) {
-    const bodyRecord = (body ?? {}) as Record<string, string | undefined>;
+  async hdfcReturn(@Req() req: Request, @Res() res: Response) {
+    const query = req.query as Record<string, string | undefined>;
+    const bodyRecord = (req.body ?? {}) as Record<string, string | undefined>;
+
     const orderId = (
       query.orderId ??
       query.order_id ??
