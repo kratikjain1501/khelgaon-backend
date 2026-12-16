@@ -16,6 +16,7 @@ export const userDetail = pgTable('user_detail', {
   dateOfBirth: date('date_of_birth'),
   emergencyNumber: text('emergency_number'),
   occupation: text('occupation'),
+  photoUrl: text('photo_url'),
   createdOn: timestamp('created_on', { withTimezone: true }),
   modifiedOn: timestamp('modified_on', { withTimezone: true }),
 });

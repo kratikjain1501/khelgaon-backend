@@ -34,7 +34,6 @@ import {
 } from '../../../common/constants/enrollment.constants';
 import {
   EXTERNAL_USER_ROLE,
-  EXTERNAL_USER_ROLE_ID,
   MEMBER_ROLE,
 } from '../../../common/constants/role.constants';
 import type { JwtPayload } from '../../../common/types/jwt-payload.type';
@@ -51,6 +50,7 @@ import {
   workflow,
   workflowAction,
 } from '../../../database/schema';
+import { AuthService } from '../../auth/auth.service';
 import { AuthorizationService } from '../../auth/authorization.service';
 import { WorkflowActionService } from '../../workflow-action/workflow-action.service';
 import { OtpService } from '../../otp/otp.service';
@@ -96,10 +96,11 @@ type BookingCheckoutJwt = {
   orderId: string;
   amount: string;
   mobileNo: string;
-  aadharNo: string;
-  sportsId: number;
-  bookingDate: string;
-  slotId: number;
+  aadharNo?: string;
+  sportsId?: number;
+  bookingDate?: string;
+  slotId?: number;
+  existingBookingId?: number;
 };
 
 type PublicBookingPersistContext = {
@@ -116,6 +117,7 @@ export class BookingsService {
     private readonly bookingSportSubCategoryService: BookingSportSubCategoryService,
     private readonly otpService: OtpService,
     private readonly authorizationService: AuthorizationService,
+    private readonly authService: AuthService,
     private readonly workflowActionService: WorkflowActionService,
     @Inject(forwardRef(() => PaymentsService))
     private readonly paymentsService: PaymentsService,
@@ -343,19 +345,7 @@ export class BookingsService {
   }
 
   private async getExternalUserRoleId() {
-    const [externalRoleById] = await this.databaseService.db
-      .select({ roleId: role.roleId })
-      .from(role)
-      .where(
-        and(eq(role.roleId, EXTERNAL_USER_ROLE_ID), eq(role.isDeleted, 0)),
-      )
-      .limit(1);
-
-    if (externalRoleById) {
-      return externalRoleById.roleId;
-    }
-
-    const [externalRoleByName] = await this.databaseService.db
+    const [externalRole] = await this.databaseService.db
       .select({ roleId: role.roleId })
       .from(role)
       .where(
@@ -363,13 +353,14 @@ export class BookingsService {
       )
       .limit(1);
 
-    if (!externalRoleByName) {
+    if (!externalRole) {
       throw new NotFoundException(
-        'External User role is not configured. Please contact administrator.',
+        'External User role is not configured. Please contact administrator. ' +
+          'Run database migrations (0029_ensure_external_user_role) or seed roles.',
       );
     }
 
-    return externalRoleByName.roleId;
+    return externalRole.roleId;
   }
 
   private async ensureUserRole(
@@ -809,39 +800,80 @@ export class BookingsService {
   }
 
   async initiatePublicBookingPayment(
-    dto: PublicCreateBookingDto,
-    actingUser?: JwtPayload,
+    _dto: PublicCreateBookingDto,
+    _actingUser?: JwtPayload,
   ) {
-    await this.otpService.validateVerificationToken(
-      dto.verificationToken,
-      'booking',
-      dto.mobileNo,
+    throw new BadRequestException(
+      'Submit a slot booking request first. Payment is available after admin approval from My Bookings.',
     );
+  }
 
-    const context = await this.preparePublicBookingContext(dto, actingUser);
-    const amount = context.feeQuote.totalFee;
+  async initiateApprovedBookingPayment(
+    bookingId: number,
+    actingUser: JwtPayload,
+  ) {
+    const mobileNo = actingUser.mobileNo?.trim();
 
-    if (!this.paymentsService.isHdfcEnabled() || Number(amount) <= 0) {
-      await this.otpService.consumeVerificationToken(
-        dto.verificationToken,
-        'booking',
-        dto.mobileNo,
+    if (!mobileNo) {
+      throw new UnauthorizedException('Session mobile is required');
+    }
+
+    const current = await this.findOne(bookingId);
+
+    if (current.mobileNo.trim() !== mobileNo) {
+      throw new UnauthorizedException(
+        'This booking does not belong to your mobile number',
       );
-      const saved = await this.persistPublicBooking(dto, context);
+    }
+
+    const actionIds =
+      await this.workflowActionService.resolveBookingWorkflowActionIds();
+
+    if (current.status !== actionIds.approvedId) {
+      throw new BadRequestException(
+        'Payment is only available after admin approves your booking request.',
+      );
+    }
+
+    if (current.transactionStatus === 'Paid') {
+      throw new BadRequestException('This booking is already paid.');
+    }
+
+    const amount = formatHdfcAmount(String(current.totalFee ?? '0'));
+
+    if (Number(amount) <= 0) {
+      const now = new Date();
+
+      if (current.transactionId) {
+        await this.databaseService.db
+          .update(paymentTransaction)
+          .set({ status: 'Paid', modifiedOn: now })
+          .where(eq(paymentTransaction.transactionId, current.transactionId));
+      }
+
+      await this.databaseService.db
+        .update(bookings)
+        .set({ transactionStatus: 'Paid', modifiedOn: now })
+        .where(eq(bookings.bookingId, bookingId));
+
       return {
         paymentRequired: false,
         amount,
-        ...saved,
+        booking: { bookingId },
       };
     }
 
-    await this.paymentCheckoutService.assertNoActiveDuplicate({
-      context: 'booking',
-      mobileNo: dto.mobileNo,
-      aadharNo: dto.aadharNo,
-      sportsId: dto.sportsId,
-      bookingDate: dto.bookingDate,
-    });
+    if (!this.paymentsService.isHdfcEnabled()) {
+      throw new BadRequestException(
+        'Online payment is not enabled. Contact the office to complete payment.',
+      );
+    }
+
+    if (!current.transactionId) {
+      throw new BadRequestException(
+        'Payment record is missing for this booking. Contact support.',
+      );
+    }
 
     const orderId = buildCheckoutGatewayOrderId();
     const expiresAt = new Date(Date.now() + 45 * 60 * 1000);
@@ -849,11 +881,24 @@ export class BookingsService {
     await this.paymentCheckoutService.createInitiatedCheckout({
       gatewayOrderId: orderId,
       context: 'booking',
-      amount: formatHdfcAmount(amount),
-      mobileNo: dto.mobileNo,
-      payload: dto as unknown as Record<string, unknown>,
+      amount,
+      mobileNo,
+      payload: {
+        existingBookingId: bookingId,
+        mobileNo,
+      },
       expiresAt,
     });
+
+    await this.databaseService.db
+      .update(paymentTransaction)
+      .set({
+        gatewayOrderId: orderId,
+        amount,
+        status: 'Pending',
+        modifiedOn: new Date(),
+      })
+      .where(eq(paymentTransaction.transactionId, current.transactionId));
 
     let session: Awaited<
       ReturnType<PaymentsService['createDirectHdfcSession']>
@@ -861,12 +906,12 @@ export class BookingsService {
 
     try {
       session = await this.paymentsService.createDirectHdfcSession({
-        mobileNo: dto.mobileNo,
-        customerName: dto.name,
+        mobileNo,
+        customerName: current.studentName,
         amount,
-        description: `Khelgaon booking — ${context.feeQuote.sportsName}`,
+        description: `MPKG slot booking #${bookingId}`,
         orderId,
-        udf1: 'booking',
+        udf1: `booking:${bookingId}`,
       });
     } catch (error) {
       const reason =
@@ -885,11 +930,8 @@ export class BookingsService {
         type: BOOKING_CHECKOUT_TOKEN_TYPE,
         orderId: session.orderId,
         amount: session.amount,
-        mobileNo: dto.mobileNo,
-        aadharNo: dto.aadharNo,
-        sportsId: dto.sportsId,
-        bookingDate: dto.bookingDate,
-        slotId: dto.slotId,
+        mobileNo,
+        existingBookingId: bookingId,
       } satisfies BookingCheckoutJwt,
       { expiresIn: '45m' as const },
     );
@@ -900,8 +942,27 @@ export class BookingsService {
       orderId: session.orderId,
       paymentUrl: session.paymentUrl,
       checkoutToken,
-      feeQuote: context.feeQuote,
+      booking: { bookingId },
     };
+  }
+
+  private async syncBookingPaymentAmount(
+    transactionId: number | null,
+    totalFee: string,
+    now: Date,
+  ) {
+    if (!transactionId) {
+      return;
+    }
+
+    await this.databaseService.db
+      .update(paymentTransaction)
+      .set({
+        amount: totalFee,
+        status: Number(totalFee) === 0 ? 'Paid' : 'Pending',
+        modifiedOn: now,
+      })
+      .where(eq(paymentTransaction.transactionId, transactionId));
   }
 
   private coercePublicBookingCheckoutPayload(
@@ -976,6 +1037,17 @@ export class BookingsService {
           alreadyFulfilled: true as const,
         };
       }
+    }
+
+    const payloadRaw = checkout.payload as Record<string, unknown>;
+
+    if (payloadRaw.existingBookingId != null) {
+      return this.fulfillExistingBookingPayment(
+        gatewayOrderId,
+        Number(payloadRaw.existingBookingId),
+        checkout,
+        gatewayResponse,
+      );
     }
 
     const dto = this.coercePublicBookingCheckoutPayload(checkout.payload);
@@ -1085,17 +1157,79 @@ export class BookingsService {
     );
 
     const context = await this.preparePublicBookingContext(dto, actingUser);
+    const saved = await this.persistPublicBooking(dto, context);
 
-    if (
-      this.paymentsService.isHdfcEnabled() &&
-      Number(context.feeQuote.totalFee) > 0
-    ) {
-      throw new BadRequestException(
-        'Use Pay & Book to complete payment before booking is saved.',
-      );
+    const auth = await this.authService.issueOtpStyleSessionForUser(
+      saved.userId,
+      dto.mobileNo.trim(),
+    );
+
+    return {
+      ...saved,
+      accessToken: auth.accessToken,
+      user: auth.user,
+    };
+  }
+
+  private async fulfillExistingBookingPayment(
+    gatewayOrderId: string,
+    bookingId: number,
+    checkout: { amount: string; mobileNo: string },
+    gatewayResponse?: unknown,
+  ) {
+    const gateway = await this.paymentsService.assertOrderChargedWithAmount(
+      gatewayOrderId,
+      checkout.mobileNo,
+      formatHdfcAmount(String(checkout.amount)),
+    );
+
+    const current = await this.findOne(bookingId);
+    const now = new Date();
+
+    if (current.transactionId) {
+      await this.databaseService.db
+        .update(paymentTransaction)
+        .set({
+          status: 'Paid',
+          gatewayOrderId,
+          amount: formatHdfcAmount(String(checkout.amount)),
+          response: JSON.stringify({
+            source: 'booking',
+            gateway: gatewayResponse ?? gateway.gateway,
+            existingBookingId: bookingId,
+          }),
+          modifiedOn: now,
+        })
+        .where(eq(paymentTransaction.transactionId, current.transactionId));
     }
 
-    return this.persistPublicBooking(dto, context);
+    await this.databaseService.db
+      .update(bookings)
+      .set({
+        transactionStatus: 'Paid',
+        modifiedOn: now,
+      })
+      .where(eq(bookings.bookingId, bookingId));
+
+    await this.paymentCheckoutService.markCompletedIfOpen(
+      gatewayOrderId,
+      bookingId,
+    );
+
+    const [bookingRow] = await this.databaseService.db
+      .select()
+      .from(bookings)
+      .where(eq(bookings.bookingId, bookingId))
+      .limit(1);
+
+    return {
+      booking: bookingRow!,
+      feeQuote: null,
+      userId: current.userId,
+      roleId: null,
+      sportsId: current.sportsId,
+      transactionId: current.transactionId,
+    };
   }
 
   private mapBookingRecord(record: {
@@ -1316,15 +1450,26 @@ export class BookingsService {
     );
     const now = new Date();
 
+    const nextTotalFee = dto.totalFee ?? current.totalFee ?? '0';
+
     await this.databaseService.db
       .update(bookings)
       .set({
         status: approvedId,
+        totalFee: nextTotalFee,
+        transactionStatus:
+          Number(nextTotalFee) === 0 ? 'Paid' : 'Pending',
         ...(dto.remarks !== undefined && { remarks: dto.remarks }),
         modifiedBy,
         modifiedOn: now,
       })
       .where(eq(bookings.bookingId, id));
+
+    await this.syncBookingPaymentAmount(
+      current.transactionId,
+      nextTotalFee,
+      now,
+    );
 
     await this.recordWorkflow(
       id,
@@ -1432,11 +1577,19 @@ export class BookingsService {
       .update(bookings)
       .set({
         totalFee: dto.totalFee,
+        transactionStatus:
+          Number(dto.totalFee) === 0 ? 'Paid' : current.transactionStatus,
         ...(dto.remarks !== undefined && { remarks: dto.remarks }),
         modifiedBy,
         modifiedOn: now,
       })
       .where(eq(bookings.bookingId, id));
+
+    await this.syncBookingPaymentAmount(
+      current.transactionId,
+      dto.totalFee,
+      now,
+    );
 
     return this.getAdminBookingById(id);
   }

@@ -9,11 +9,16 @@ export class ConfirmHdfcPaymentQueryDto {
   @IsString()
   orderId?: string;
 
-  @ApiProperty({ example: '8302207268' })
+  @ApiPropertyOptional({
+    example: '8302207268',
+    description:
+      'Optional on return URL — server resolves from checkout when omitted',
+  })
+  @IsOptional()
   @TrimString()
   @IsString()
   @Matches(/^\d{10}$/, { message: 'mobileNo must be a 10-digit number' })
-  mobileNo: string;
+  mobileNo?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -574,6 +574,11 @@ export class UserService {
       };
     }
 
+    const mergedAddress =
+      existingUser.correspondenceAddress?.trim() ||
+      existingUser.permanentAddress?.trim() ||
+      null;
+
     return {
       found: true,
       user: {
@@ -581,8 +586,11 @@ export class UserService {
         mobileNo: existingUser.mobileNo,
         name: existingUser.name,
         fatherName: existingUser.fatherName,
-        correspondenceAddress: existingUser.correspondenceAddress ?? null,
-        permanentAddress: existingUser.permanentAddress ?? null,
+        address: mergedAddress,
+        correspondenceAddress:
+          existingUser.correspondenceAddress?.trim() || mergedAddress,
+        permanentAddress:
+          existingUser.permanentAddress?.trim() || mergedAddress,
         bloodGroup: existingUser.bloodGroup ?? null,
         pincode: existingUser.pincode ?? null,
         dateOfBirth: existingUser.dateOfBirth ?? null,

@@ -4,12 +4,17 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import {
+  EXTERNAL_USER_ROLE,
+  MEMBER_FAMILY_MEMBER_ROLE,
+  MEMBER_ROLE,
   STUDENT_ROLE,
   SUPER_ADMIN_ROLE,
 } from '../src/common/constants/role.constants';
 import { role, user, userRole } from '../src/database/schema';
-const SUPER_ADMIN_USERNAME = 'superAdmin';
-const SUPER_ADMIN_PASSWORD = 'superAdmin123';
+const SUPER_ADMIN_USERNAME =
+  process.env.SUPER_ADMIN_USERNAME?.trim() || 'superAdmin';
+const SUPER_ADMIN_PASSWORD =
+  process.env.SUPER_ADMIN_PASSWORD?.trim() || 'superAdmin123';
 
 async function ensureSuperAdminUserRole(
   db: ReturnType<typeof drizzle>,
@@ -99,6 +104,9 @@ async function seedSuperAdmin() {
 
     const adminRole = await ensureRole(db, SUPER_ADMIN_ROLE, now);
     await ensureRole(db, STUDENT_ROLE, now);
+    await ensureRole(db, MEMBER_ROLE, now);
+    await ensureRole(db, MEMBER_FAMILY_MEMBER_ROLE, now);
+    await ensureRole(db, EXTERNAL_USER_ROLE, now);
 
     const [existingUser] = await db
       .select()

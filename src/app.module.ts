@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import configuration from './config/configuration';
 import { DatabaseModule } from './database/database.module';
 import { BookingModule } from './modules/booking/booking.module';
@@ -10,6 +12,7 @@ import { FeePeriodModule } from './modules/fee-period/fee-period.module';
 import { FeesModule } from './modules/fees/fees.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { HealthModule } from './modules/health/health.module';
+import { IdCardsModule } from './modules/id-cards/id-cards.module';
 import { PaymentTransactionModule } from './modules/payment-transaction/payment-transaction.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { RoleModule } from './modules/role/role.module';
@@ -24,6 +27,9 @@ import { WorkflowActionModule } from './modules/workflow-action/workflow-action.
     ConfigModule.forRoot({
       isGlobal: true,
       load: [configuration],
+    }),
+    ThrottlerModule.forRoot({
+      throttlers: [{ name: 'default', ttl: 60_000, limit: 200 }],
     }),
     DatabaseModule,
     HealthModule,
@@ -42,6 +48,13 @@ import { WorkflowActionModule } from './modules/workflow-action/workflow-action.
     EnrollmentModule,
     BookingModule,
     WorkflowActionModule,
+    IdCardsModule,
+  ],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
   ],
 })
 export class AppModule {}

@@ -30,15 +30,19 @@ async function bootstrap() {
     }),
   );
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Khelgaon API')
-    .setDescription('Khelgaon backend REST API')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
+  const nodeEnv = configService.get<string>('nodeEnv', 'development');
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document);
+  if (nodeEnv !== 'production') {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Khelgaon API')
+      .setDescription('Khelgaon backend REST API')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
+
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document);
+  }
 
   const port = configService.get<number>('port', 3000);
 

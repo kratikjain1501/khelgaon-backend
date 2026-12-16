@@ -1017,15 +1017,20 @@ export class PaymentsService {
     mobileNo?: string;
   }) {
     const gatewayOrderId = (query.orderId ?? query.order_id)?.trim();
-    const mobileNo = query.mobileNo?.trim();
+    let mobileNo = query.mobileNo?.trim();
 
     if (!gatewayOrderId) {
       throw new BadRequestException('orderId is required');
     }
 
     if (!mobileNo) {
+      mobileNo =
+        (await this.resolveMobileForGatewayOrder(gatewayOrderId)) ?? undefined;
+    }
+
+    if (!mobileNo) {
       throw new BadRequestException(
-        'mobileNo is required to verify this payment order',
+        'Unable to verify this payment order. Use the same browser you started payment from, or contact support with your order reference.',
       );
     }
 

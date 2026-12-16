@@ -230,6 +230,19 @@ export class OtpService {
     };
   }
 
+  /** Validates OTP JWT without consuming it (e.g. Aadhar prefill after OTP step). */
+  async assertActiveVerificationToken(
+    verificationToken: string,
+    purpose: OtpPurpose,
+    expectedMobileNo?: string,
+  ) {
+    return this.validateVerificationToken(
+      verificationToken,
+      purpose,
+      expectedMobileNo,
+    );
+  }
+
   async consumeVerificationToken(
     verificationToken: string,
     purpose: OtpPurpose,

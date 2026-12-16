@@ -3,6 +3,7 @@ services:
     image: postgres:17
     container_name: khelgaon-postgres
     restart: unless-stopped
+    # Local dev: exposed on all interfaces. On VPS use docker-compose.prod.yml (127.0.0.1 only).
     ports:
       - '5432:5432'
     environment:

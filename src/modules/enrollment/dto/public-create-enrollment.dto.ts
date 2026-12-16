@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsDateString,
   IsInt,
@@ -47,19 +47,46 @@ export class PublicCreateEnrollmentDto {
   @Length(2, 80)
   fatherName: string;
 
-  @ApiProperty({ example: '12 MG Road, Jaipur, Rajasthan' })
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: 'Legacy clients — use address',
+  })
+  @IsOptional()
   @TrimString()
-  @IsString()
-  @IsNotEmpty()
-  @Length(5, 250)
-  correspondenceAddress: string;
+  correspondenceAddress?: string;
 
-  @ApiProperty({ example: '45 Station Road, Jaipur, Rajasthan' })
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: 'Legacy clients — use address',
+  })
+  @IsOptional()
+  @TrimString()
+  permanentAddress?: string;
+
+  @ApiProperty({ example: '12 MG Road, Jaipur, Rajasthan' })
+  @Transform(({ obj, value }) => {
+    const direct = typeof value === 'string' ? value.trim() : '';
+    if (direct.length >= 5) {
+      return direct;
+    }
+
+    const record = obj as Record<string, unknown>;
+    const corr =
+      typeof record.correspondenceAddress === 'string'
+        ? record.correspondenceAddress.trim()
+        : '';
+    const perm =
+      typeof record.permanentAddress === 'string'
+        ? record.permanentAddress.trim()
+        : '';
+
+    return corr || perm || direct;
+  })
   @TrimString()
   @IsString()
   @IsNotEmpty()
   @Length(5, 250)
-  permanentAddress: string;
+  address: string;
 
   @ApiProperty({ example: 'O+' })
   @TrimString()

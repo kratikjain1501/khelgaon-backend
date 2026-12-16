@@ -60,7 +60,10 @@ export class BookingsController {
 
   @Post('public')
   @UseGuards(OptionalJwtAuthGuard)
-  @ApiOperation({ summary: 'Submit a public booking (free or HDFC off)' })
+  @ApiOperation({
+    summary:
+      'Submit a slot booking request for admin approval (payment after approval)',
+  })
   createPublic(
     @Body() dto: PublicCreateBookingDto,
     @Req() req: { user?: JwtPayload },
@@ -68,11 +71,29 @@ export class BookingsController {
     return this.bookingsService.createPublicBooking(dto, req.user);
   }
 
+  @Post(':id/pay')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.ENROLLMENTS_READ_OWN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Pay for an admin-approved booking (HDFC). Request must be approved first.',
+  })
+  payApprovedBooking(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: JwtPayload },
+  ) {
+    return this.bookingsService.initiateApprovedBookingPayment(
+      id,
+      req.user,
+    );
+  }
+
   @Post('public/checkout')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary:
-      'Start booking payment (no DB booking until payment succeeds)',
+      '[Deprecated] Pre-approval checkout — use POST /bookings/public request flow',
   })
   checkoutPublic(
     @Body() dto: PublicCreateBookingDto,

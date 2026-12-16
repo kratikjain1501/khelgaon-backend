@@ -2,12 +2,15 @@ export default () => ({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: parseInt(process.env.PORT ?? '3000', 10),
   frontendUrl: process.env.FRONTEND_URL ?? 'http://localhost:5173',
+  /** Absolute URL or site-relative path (e.g. /images/default-avatar.svg) */
+  defaultProfilePhotoUrl:
+    process.env.DEFAULT_PROFILE_PHOTO_URL?.trim() || '/images/default-avatar.svg',
   database: {
     url: process.env.DATABASE_URL,
   },
   jwt: {
     secret: process.env.JWT_SECRET ?? 'khelgaon-dev-secret-change-in-production',
-    expiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
+    expiresIn: process.env.JWT_EXPIRES_IN ?? '24h',
   },
   otp: {
     provider: process.env.OTP_PROVIDER ?? 'fixed',

@@ -904,8 +904,8 @@ export class EnrollmentService {
         userId: enrolledUser.userId,
         name: dto.name,
         fatherName: dto.fatherName,
-        correspondenceAddress: dto.correspondenceAddress,
-        permanentAddress: dto.permanentAddress,
+        correspondenceAddress: dto.address,
+        permanentAddress: null,
         bloodGroup: dto.bloodGroup,
         pincode: dto.pincode,
         dateOfBirth: dto.dateOfBirth,
@@ -1134,8 +1134,12 @@ export class EnrollmentService {
       mobileNo: String(raw.mobileNo ?? ''),
       name: String(raw.name ?? ''),
       fatherName: String(raw.fatherName ?? ''),
-      correspondenceAddress: String(raw.correspondenceAddress ?? ''),
-      permanentAddress: String(raw.permanentAddress ?? ''),
+      address: String(
+        raw.address ??
+          raw.correspondenceAddress ??
+          raw.permanentAddress ??
+          '',
+      ),
       bloodGroup: String(raw.bloodGroup ?? ''),
       pincode: String(raw.pincode ?? ''),
       dateOfBirth: String(raw.dateOfBirth ?? ''),

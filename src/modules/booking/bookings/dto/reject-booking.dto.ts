@@ -1,12 +1,12 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, Length } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+import { IsString, Length, MinLength } from 'class-validator';
 import { TrimString } from '../../../../common/decorators/trim-string.decorator';
 
 export class RejectBookingDto {
-  @ApiPropertyOptional({ example: 'Slot unavailable due to maintenance' })
-  @IsOptional()
+  @ApiProperty({ example: 'Slot unavailable due to maintenance' })
   @TrimString()
   @IsString()
-  @Length(0, 250)
-  remarks?: string;
+  @MinLength(3, { message: 'Please provide a reason for rejection' })
+  @Length(3, 250)
+  remarks: string;
 }

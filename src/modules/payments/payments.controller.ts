@@ -18,6 +18,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { PERMISSIONS } from '../../common/constants/permissions.constants';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -46,12 +47,19 @@ export class PaymentsController {
   }
 
   @Post('hdfc/session')
-  @ApiOperation({ summary: 'Create HDFC SmartGateway payment session' })
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.PAYMENTS_MANAGE)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      '[Admin only] Legacy direct HDFC session — public enroll/booking uses server checkout',
+  })
   createSession(@Body() dto: CreateHdfcPaymentSessionDto) {
     return this.paymentsService.createHdfcSession(dto);
   }
 
   @Get('hdfc/confirm')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @ApiOperation({
     summary:
       'Confirm payment status after HDFC return URL (server-side order status)',
@@ -61,6 +69,7 @@ export class PaymentsController {
   }
 
   @All('hdfc/return')
+  @SkipThrottle()
   @ApiOperation({
     summary:
       'HDFC browser return URL (accepts GET/POST, redirects to frontend)',
@@ -94,6 +103,7 @@ export class PaymentsController {
   }
 
   @Post('webhook/hdfc')
+  @SkipThrottle()
   @HttpCode(200)
   @ApiOperation({
     summary: 'HDFC SmartGateway event webhook (Basic Auth, UAT/prod)',
@@ -115,6 +125,7 @@ export class PaymentsController {
   }
 
   @Post('hdfc/webhook')
+  @SkipThrottle()
   @ApiOperation({
     summary: 'Legacy HMAC webhook (deprecated — use POST /payments/webhook/hdfc)',
   })

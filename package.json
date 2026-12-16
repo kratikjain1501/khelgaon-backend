@@ -29,6 +29,7 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "db:seed": "ts-node --transpile-only scripts/seed-super-admin.ts",
+    "db:verify-roles": "ts-node --transpile-only scripts/verify-roles.ts",
     "db:backfill-enrollments": "ts-node --transpile-only scripts/backfill-enrollment-data.ts",
     "db:check-enrollments": "ts-node --transpile-only scripts/check-recent-enrollments.ts"
   },
@@ -39,6 +40,7 @@
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/swagger": "^11.4.4",
+    "@nestjs/throttler": "^6.4.0",
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
