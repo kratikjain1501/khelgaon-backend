@@ -8,6 +8,7 @@ import {
 import { and, count, desc, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
 import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
 import { generatePublicProfileId } from '../../common/utils/public-profile-id.util';
+import { AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE } from '../../common/constants/enrollment.constants';
 import {
   COACH_ROLE,
   MEMBER_ROLE,
@@ -576,9 +577,7 @@ export class UserService {
     }
 
     if (result.user.mobileNo !== verifiedMobileNo) {
-      throw new ForbiddenException(
-        'This Aadhar number is not linked to the verified mobile number',
-      );
+      throw new ConflictException(AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE);
     }
 
     return result;

@@ -13,7 +13,7 @@ export const ALREADY_REGISTERED_USER_MESSAGE =
   'You are already a registered user. Please login with your account to enroll.';
 
 export const AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE =
-  'This Aadhar number is linked to a different mobile. Enroll using the linked contact number, or use a new Aadhar for another student on this mobile.';
+  'This Aadhar number is already linked to another mobile number. Use that mobile for OTP verification, or enroll a different student with a new Aadhar on this mobile.';
 
 export const USER_INACTIVE_ENROLLMENT_MESSAGE =
   'This student account is inactive. Ask admin to reactivate the user before enrolling.';

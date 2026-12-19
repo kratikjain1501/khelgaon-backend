@@ -1,3 +1,7 @@
+import { config as loadEnv } from 'dotenv';
+
+// .env must win over stale PM2/shell NODE_ENV (e.g. production on IP-only HTTP deploy).
+loadEnv({ override: true });
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';

@@ -921,33 +921,7 @@ export class EnrollmentService {
       throw new BadRequestException(USER_INACTIVE_ENROLLMENT_MESSAGE);
     }
 
-    if (existingUser.mobileNo === mobileNo) {
-      return existingUser;
-    }
-
-    const linkedUsers =
-      await this.authorizationService.findLinkedUsersByMobile(mobileNo);
-    let isLinked = linkedUsers.some(
-      (linkedUser) => linkedUser.userId === existingUser.userId,
-    );
-
-    if (!isLinked) {
-      const [enrollmentLink] = await this.databaseService.db
-        .select({ enrollmentId: enrollment.enrollmentId })
-        .from(enrollment)
-        .where(
-          and(
-            eq(enrollment.userId, existingUser.userId),
-            eq(enrollment.mobileNo, mobileNo),
-            eq(enrollment.isDeleted, 0),
-          ),
-        )
-        .limit(1);
-
-      isLinked = Boolean(enrollmentLink);
-    }
-
-    if (!isLinked) {
+    if (existingUser.mobileNo !== mobileNo) {
       throw new ConflictException(AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE);
     }
 
