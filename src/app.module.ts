@@ -1,8 +1,9 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import configuration from './config/configuration';
+import { SessionCookieInterceptor } from './common/interceptors/session-cookie.interceptor';
 import { DatabaseModule } from './database/database.module';
 import { BookingModule } from './modules/booking/booking.module';
 import { EnrollmentModule } from './modules/enrollment/enrollment.module';
@@ -13,6 +14,8 @@ import { FeesModule } from './modules/fees/fees.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { HealthModule } from './modules/health/health.module';
 import { IdCardsModule } from './modules/id-cards/id-cards.module';
+import { MembersModule } from './modules/members/members.module';
+import { PublicProfileModule } from './modules/public-profile/public-profile.module';
 import { PaymentTransactionModule } from './modules/payment-transaction/payment-transaction.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { RoleModule } from './modules/role/role.module';
@@ -49,11 +52,17 @@ import { WorkflowActionModule } from './modules/workflow-action/workflow-action.
     BookingModule,
     WorkflowActionModule,
     IdCardsModule,
+    MembersModule,
+    PublicProfileModule,
   ],
   providers: [
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: SessionCookieInterceptor,
     },
   ],
 })

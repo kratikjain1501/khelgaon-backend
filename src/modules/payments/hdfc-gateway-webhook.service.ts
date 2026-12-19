@@ -48,7 +48,16 @@ export class HdfcGatewayWebhookService {
 
     const clientIp = getClientIp(request);
 
-    if (!isIpAllowed(clientIp, allowedIps)) {
+    const requireAllowlist = this.configService.get<boolean>(
+      'hdfcSmartGateway.webhookRequireIpAllowlist',
+      false,
+    );
+
+    if (
+      !isIpAllowed(clientIp, allowedIps, {
+        requireAllowlist,
+      })
+    ) {
       this.logger.warn(
         `HDFC webhook rejected IP clientIp=${clientIp || 'unknown'}`,
       );

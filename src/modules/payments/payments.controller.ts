@@ -23,6 +23,7 @@ import { PERMISSIONS } from '../../common/constants/permissions.constants';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { ConfirmHdfcPaymentQueryDto } from './dto/confirm-hdfc-payment.dto';
 import { CreateHdfcPaymentSessionDto } from './dto/create-hdfc-payment-session.dto';
 import { HdfcGatewayWebhookService } from './hdfc-gateway-webhook.service';
@@ -65,7 +66,27 @@ export class PaymentsController {
       'Confirm payment status after HDFC return URL (server-side order status)',
   })
   confirmPayment(@Query() query: ConfirmHdfcPaymentQueryDto) {
-    return this.paymentsService.confirmFromReturn(query);
+    return this.paymentsService.confirmFromReturn(
+      query as Record<string, string | undefined>,
+    );
+  }
+
+  @Get('hdfc/orders/:orderId/status')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Poll payment order status (owner mobile or payments admin); always uses Order Status API',
+  })
+  getOrderStatus(
+    @Param('orderId') orderId: string,
+    @Req() req: { user: JwtPayload },
+  ) {
+    return this.paymentsService.getOrderStatusForActingUser(
+      orderId.trim(),
+      req.user,
+    );
   }
 
   @All('hdfc/return')
@@ -75,29 +96,26 @@ export class PaymentsController {
       'HDFC browser return URL (accepts GET/POST, redirects to frontend)',
   })
   async hdfcReturn(@Req() req: Request, @Res() res: Response) {
-    const query = req.query as Record<string, string | undefined>;
-    const bodyRecord = (req.body ?? {}) as Record<string, string | undefined>;
+    const flatParams: Record<string, string> = {};
 
-    const orderId = (
-      query.orderId ??
-      query.order_id ??
-      bodyRecord.orderId ??
-      bodyRecord.order_id
-    )?.trim();
-
-    let mobileNo = (query.mobileNo ?? bodyRecord.mobileNo)?.trim();
-
-    if (!mobileNo && orderId) {
-      mobileNo =
-        (await this.paymentsService.getMobileForGatewayOrder(orderId)) ??
-        undefined;
+    for (const [key, value] of Object.entries(req.query)) {
+      if (typeof value === 'string') {
+        flatParams[key] = value;
+      }
     }
 
-    const redirectUrl = this.paymentsService.buildFrontendReturnRedirectUrl({
-      orderId,
-      order_id: orderId,
-      mobileNo,
-    });
+    const bodyRecord = req.body ?? {};
+
+    if (typeof bodyRecord === 'object' && bodyRecord !== null) {
+      for (const [key, value] of Object.entries(bodyRecord)) {
+        if (typeof value === 'string') {
+          flatParams[key] = value;
+        }
+      }
+    }
+
+    const { redirectUrl } =
+      await this.paymentsService.handleHdfcBrowserReturn(flatParams);
 
     return res.redirect(302, redirectUrl);
   }

@@ -8,8 +8,10 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '../../common/constants/permissions.constants';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
@@ -58,11 +60,10 @@ export class PaymentTransactionController {
 
   @Delete(':id')
   @ApiOperation({ summary: 'Soft delete a payment transaction' })
-  @ApiQuery({ name: 'deletedBy', required: false, type: Number })
   remove(
     @Param('id', ParseIntPipe) id: number,
-    @Query('deletedBy', new ParseIntPipe({ optional: true })) deletedBy?: number,
+    @Req() req: { user: JwtPayload },
   ) {
-    return this.paymentTransactionService.remove(id, deletedBy);
+    return this.paymentTransactionService.remove(id, req.user.sub);
   }
 }

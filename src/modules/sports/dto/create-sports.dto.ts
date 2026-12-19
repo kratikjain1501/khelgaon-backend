@@ -1,12 +1,14 @@
 import { AuditCreateFieldsDto } from '../../../common/dto/audit-fields.dto';
 import { VALIDATION } from '../../../common/constants/validation.constants';
 import { TrimString } from '../../../common/decorators/trim-string.decorator';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Length,
+  MaxLength,
   Matches,
   Max,
   Min,
@@ -42,4 +44,13 @@ export class CreateSportsDto extends AuditCreateFieldsDto {
       'registrationFee must be a valid decimal with up to 2 decimal places',
   })
   registrationFee: string;
+
+  @ApiPropertyOptional({
+    description: 'Public image URL (e.g. Google Drive direct link)',
+  })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(2048)
+  imageUrl?: string;
 }

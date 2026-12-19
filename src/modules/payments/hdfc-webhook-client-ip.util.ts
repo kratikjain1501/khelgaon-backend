@@ -14,9 +14,13 @@ export function getClientIp(request: Request): string {
   return request.socket?.remoteAddress?.trim() ?? '';
 }
 
-export function isIpAllowed(clientIp: string, allowedIps: string[]): boolean {
+export function isIpAllowed(
+  clientIp: string,
+  allowedIps: string[],
+  options?: { requireAllowlist?: boolean },
+): boolean {
   if (allowedIps.length === 0) {
-    return true;
+    return !options?.requireAllowlist;
   }
 
   const normalized = clientIp.replace(/^::ffff:/, '');

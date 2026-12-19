@@ -25,4 +25,28 @@ export class ConfirmHdfcPaymentQueryDto {
   @TrimString()
   @IsString()
   order_id?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  signature?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  signature_algorithm?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  status?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  status_id?: string;
 }

@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, count, desc, eq, gte, gt, isNull } from 'drizzle-orm';
 import {
   OTP_VERIFICATION_TOKEN_TYPE,
   OtpPurpose,
@@ -74,8 +74,40 @@ export class OtpService {
     return session;
   }
 
+  private getDailySendCapPerMobile() {
+    return this.configService.get<number>('otp.dailySendCapPerMobile', 20);
+  }
+
+  private startOfUtcDay(date: Date) {
+    return new Date(
+      Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+    );
+  }
+
+  private async assertOtpSendQuota(mobileNo: string) {
+    const since = this.startOfUtcDay(new Date());
+
+    const [{ value: mobileCount }] = await this.databaseService.db
+      .select({ value: count() })
+      .from(otpSession)
+      .where(
+        and(
+          eq(otpSession.mobileNo, mobileNo),
+          gte(otpSession.createdOn, since),
+        ),
+      );
+
+    if (Number(mobileCount) >= this.getDailySendCapPerMobile()) {
+      throw new BadRequestException(
+        'Daily OTP limit reached for this mobile number. Try again tomorrow.',
+      );
+    }
+  }
+
   async sendOtp(dto: SendOtpDto) {
     const now = new Date();
+    await this.assertOtpSendQuota(dto.mobileNo);
+
     const latestSession = await this.getLatestOpenSession(
       dto.mobileNo,
       dto.purpose,

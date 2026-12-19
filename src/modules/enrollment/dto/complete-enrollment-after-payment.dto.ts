@@ -1,5 +1,5 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+import { IsNotEmpty, IsString } from 'class-validator';
 import { TrimString } from '../../../common/decorators/trim-string.decorator';
 
 export class CompleteEnrollmentAfterPaymentDto {
@@ -9,12 +9,11 @@ export class CompleteEnrollmentAfterPaymentDto {
   @IsNotEmpty()
   orderId: string;
 
-  @ApiPropertyOptional({
-    description:
-      'Checkout token from Pay & Enroll (optional if server has payment_checkout for this order)',
+  @ApiProperty({
+    description: 'Checkout token issued when enrollment payment was started',
   })
-  @IsOptional()
   @TrimString()
   @IsString()
-  checkoutToken?: string;
+  @IsNotEmpty()
+  checkoutToken: string;
 }

@@ -10,6 +10,7 @@ import {
   STUDENT_ROLE,
   SUPER_ADMIN_ROLE,
 } from '../src/common/constants/role.constants';
+import { generatePublicProfileId } from '../src/common/utils/public-profile-id.util';
 import { role, user, userRole } from '../src/database/schema';
 const SUPER_ADMIN_USERNAME =
   process.env.SUPER_ADMIN_USERNAME?.trim() || 'superAdmin';
@@ -116,6 +117,16 @@ async function seedSuperAdmin() {
 
     if (existingUser) {
       console.log(`Super admin user already exists (id: ${existingUser.userId})`);
+      if (!existingUser.publicProfileId?.trim()) {
+        await db
+          .update(user)
+          .set({
+            publicProfileId: generatePublicProfileId(),
+            modifiedOn: now,
+          })
+          .where(eq(user.userId, existingUser.userId));
+        console.log('Backfilled super admin publicProfileId');
+      }
       await ensureSuperAdminUserRole(
         db,
         existingUser.userId,
@@ -138,6 +149,7 @@ async function seedSuperAdmin() {
         name: 'superAdmin',
         fatherName: 'Om prakash ranka',
         feeConcession: 0,
+        publicProfileId: generatePublicProfileId(),
         isActive: 1,
         createdOn: now,
         modifiedOn: now,

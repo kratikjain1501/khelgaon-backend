@@ -72,6 +72,7 @@ export class SportsService {
         sportsName: normalizedName,
         capacity: dto.capacity,
         registrationFee: this.normalizeRegistrationFee(dto.registrationFee),
+        imageUrl: dto.imageUrl?.trim() || null,
         isActive: dto.isActive ?? 1,
         createdBy: dto.createdBy,
         createdOn: now,
@@ -124,6 +125,10 @@ export class SportsService {
       updates.registrationFee = this.normalizeRegistrationFee(
         dto.registrationFee,
       );
+    }
+
+    if (dto.imageUrl !== undefined) {
+      updates.imageUrl = dto.imageUrl?.trim() || null;
     }
 
     if (dto.isActive !== undefined) {

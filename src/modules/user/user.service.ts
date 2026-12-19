@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { and, count, desc, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
 import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
+import { generatePublicProfileId } from '../../common/utils/public-profile-id.util';
 import {
   COACH_ROLE,
   MEMBER_ROLE,
@@ -293,6 +294,7 @@ export class UserService {
         fatherName: dto.fatherName?.trim() || '—',
         roleId: dto.roleId,
         feeConcession: dto.feeConcession ?? 0,
+        publicProfileId: generatePublicProfileId(),
         isActive: dto.isActive ?? 1,
         createdBy: createdBy ?? dto.createdBy ?? null,
         createdOn: now,
@@ -499,14 +501,31 @@ export class UserService {
       throw new BadRequestException('User is already inactive');
     }
 
+    const now = new Date();
+
     await this.databaseService.db
       .update(user)
       .set({
         isActive: 0,
         modifiedBy: modifiedBy ?? null,
-        modifiedOn: new Date(),
+        modifiedOn: now,
       })
       .where(eq(user.userId, id));
+
+    await this.databaseService.db
+      .update(enrollment)
+      .set({
+        isActive: 0,
+        modifiedBy: modifiedBy ?? null,
+        modifiedOn: now,
+      })
+      .where(
+        and(
+          eq(enrollment.userId, id),
+          eq(enrollment.isDeleted, 0),
+          eq(enrollment.isActive, 1),
+        ),
+      );
 
     return this.getAdminUserById(id);
   }
@@ -544,6 +563,25 @@ export class UserService {
       .returning();
 
     return deleted;
+  }
+
+  async lookupByAadharForVerifiedSession(
+    aadharNo: string,
+    verifiedMobileNo: string,
+  ) {
+    const result = await this.lookupByAadhar(aadharNo);
+
+    if (!result.found || !result.user) {
+      return result;
+    }
+
+    if (result.user.mobileNo !== verifiedMobileNo) {
+      throw new ForbiddenException(
+        'This Aadhar number is not linked to the verified mobile number',
+      );
+    }
+
+    return result;
   }
 
   async lookupByAadhar(aadharNo: string) {

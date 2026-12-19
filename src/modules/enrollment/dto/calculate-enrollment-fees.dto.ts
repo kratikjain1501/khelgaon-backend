@@ -33,4 +33,19 @@ export class CalculateEnrollmentFeesDto {
   @TrimString()
   @IsString()
   verificationToken?: string;
+
+  @ApiPropertyOptional({ description: 'Renewal — waives one-time registration fee' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(VALIDATION.POSITIVE_ID.MIN)
+  renewEnrollmentId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Required with renewEnrollmentId to validate renewal eligibility',
+  })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  aadharNo?: string;
 }

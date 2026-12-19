@@ -4,6 +4,7 @@ import {
   IsOptional,
   IsString,
   Length,
+  MaxLength,
   Matches,
   Max,
   Min,
@@ -43,4 +44,11 @@ export class UpdateSportsDto extends AuditUpdateFieldsDto {
       'registrationFee must be a valid decimal with up to 2 decimal places',
   })
   registrationFee?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(2048)
+  imageUrl?: string | null;
 }

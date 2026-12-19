@@ -1,4 +1,13 @@
-import { Controller, Get, Post, Body, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -32,5 +41,11 @@ export class AuthController {
   @ApiOperation({ summary: 'Get the current authenticated user session' })
   me(@Req() req: { user: JwtPayload }) {
     return this.authService.getCurrentUser(req.user);
+  }
+
+  @Post('logout')
+  @ApiOperation({ summary: 'Clear session cookie' })
+  logout(@Res({ passthrough: true }) _res: Response) {
+    return { logout: true as const, message: 'Logged out' };
   }
 }

@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { maskMobileNo } from '../../../common/utils/mask-mobile.util';
 import {
   OtpDeliveryProvider,
   SendOtpResult,
@@ -19,9 +20,14 @@ export class FixedOtpDeliveryProvider implements OtpDeliveryProvider {
   }
 
   async sendOtp(mobileNo: string, purpose: string): Promise<SendOtpResult> {
-    const code = this.getFixedCode();
+    if (this.configService.get<string>('nodeEnv') === 'production') {
+      throw new ServiceUnavailableException(
+        'Fixed OTP provider cannot run in production',
+      );
+    }
+
     this.logger.log(
-      `[Fixed OTP] purpose=${purpose} mobile=${mobileNo} code=${code}`,
+      `[Fixed OTP] purpose=${purpose} mobile=${maskMobileNo(mobileNo)} (see OTP_FIXED_CODE in env)`,
     );
     return {};
   }

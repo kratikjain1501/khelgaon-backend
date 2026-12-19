@@ -37,6 +37,7 @@ export class UserDetailService {
       emergencyNumber: dto.emergencyNumber ?? null,
       occupation: dto.occupation ?? null,
       modifiedOn: now,
+      ...(dto.photoUrl !== undefined ? { photoUrl: dto.photoUrl } : {}),
     };
 
     if (existing) {

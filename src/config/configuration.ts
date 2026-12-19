@@ -12,9 +12,14 @@ export default () => ({
     secret: process.env.JWT_SECRET ?? 'khelgaon-dev-secret-change-in-production',
     expiresIn: process.env.JWT_EXPIRES_IN ?? '24h',
   },
+  auth: {
+    cookieSecure: process.env.AUTH_COOKIE_SECURE === 'true',
+    stripAccessTokenFromBody:
+      process.env.AUTH_STRIP_TOKEN_FROM_JSON !== 'false',
+  },
   otp: {
     provider: process.env.OTP_PROVIDER ?? 'fixed',
-    fixedCode: process.env.OTP_FIXED_CODE ?? '123456',
+    fixedCode: process.env.OTP_FIXED_CODE ?? '1234',
     expirySeconds: parseInt(process.env.OTP_EXPIRY_SECONDS ?? '300', 10),
     verificationTokenExpiresIn:
       process.env.OTP_VERIFICATION_TOKEN_EXPIRES_IN ?? '15m',
@@ -23,6 +28,7 @@ export default () => ({
       process.env.OTP_RESEND_COOLDOWN_SECONDS ?? '30',
       10,
     ),
+    dailySendCapPerMobile: parseInt(process.env.OTP_DAILY_SEND_CAP_MOBILE ?? '20', 10),
     msg91: {
       authKey: process.env.MSG91_AUTH_KEY,
       widgetId: process.env.MSG91_WIDGET_ID,
@@ -50,9 +56,15 @@ export default () => ({
       `http://localhost:${process.env.PORT ?? '3000'}/api/payments/hdfc/return`,
     requireWebhookSignature:
       process.env.HDFC_SMARTGATEWAY_REQUIRE_WEBHOOK_SIGNATURE === 'true',
+    requireReturnSignature:
+      process.env.HDFC_SMARTGATEWAY_REQUIRE_RETURN_SIGNATURE === 'true',
+    strictReturnSignature:
+      process.env.HDFC_SMARTGATEWAY_STRICT_RETURN_SIGNATURE === 'true',
     webhookUsername: process.env.HDFC_WEBHOOK_USERNAME,
     webhookPassword: process.env.HDFC_WEBHOOK_PASSWORD,
     webhookAllowedIps: process.env.HDFC_WEBHOOK_ALLOWED_IPS ?? '',
+    webhookRequireIpAllowlist:
+      process.env.HDFC_WEBHOOK_REQUIRE_IP_ALLOWLIST === 'true',
     webhookReconcileStaleMinutes: parseInt(
       process.env.HDFC_WEBHOOK_RECONCILE_STALE_MINUTES ?? '15',
       10,

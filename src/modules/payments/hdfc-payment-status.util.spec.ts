@@ -12,6 +12,20 @@ describe('hdfc-payment-status.util', () => {
     expect(mapHdfcOrderStatusToPaymentStatus('AUTO_REFUNDED')).toBe('Refunded');
   });
 
+  it('maps in-progress gateway states to Pending (not success/failure)', () => {
+    for (const status of [
+      'NEW',
+      'PENDING_VBV',
+      'PENDING',
+      'COD_INITIATED',
+      'STARTED',
+      'AUTHORIZING',
+    ]) {
+      expect(mapHdfcOrderStatusToPaymentStatus(status)).toBe('Pending');
+      expect(mapHdfcOrderStatusToUiPaymentStatus(status)).toBe('Pending');
+    }
+  });
+
   it('prevents SUCCESS downgrade', () => {
     expect(
       shouldApplyBusinessStatusTransition('SUCCESS', 'FAILED'),

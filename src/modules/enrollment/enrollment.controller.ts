@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { PERMISSIONS } from '../../common/constants/permissions.constants';
 import { RequireAnyPermissions } from '../../common/decorators/require-any-permissions.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
@@ -26,6 +27,7 @@ import { CreateEnrollmentDto } from './dto/create-enrollment.dto';
 import { ListEnrollmentsQueryDto } from './dto/list-enrollments-query.dto';
 import { CompleteEnrollmentAfterPaymentDto } from './dto/complete-enrollment-after-payment.dto';
 import { PublicCreateEnrollmentDto } from './dto/public-create-enrollment.dto';
+import { RenewEnrollmentCheckoutDto } from './dto/renew-enrollment-checkout.dto';
 import { ExtendEnrollmentEndDateDto } from './dto/extend-enrollment-end-date.dto';
 import { UpdateEnrollmentStatusDto } from './dto/update-enrollment-status.dto';
 import { UpdateEnrollmentDto } from './dto/update-enrollment.dto';
@@ -47,14 +49,20 @@ export class EnrollmentController {
   }
 
   @Post('check-eligibility')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary: 'Check whether an Aadhar number is already enrolled in a sport',
   })
-  checkEligibility(@Body() dto: CheckEnrollmentEligibilityDto) {
-    return this.enrollmentService.checkEnrollmentEligibility(dto);
+  checkEligibility(
+    @Body() dto: CheckEnrollmentEligibilityDto,
+    @Req() req: { user?: JwtPayload },
+  ) {
+    return this.enrollmentService.checkEnrollmentEligibility(dto, req.user);
   }
 
   @Post('initiate-verification')
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary:
@@ -81,6 +89,7 @@ export class EnrollmentController {
   }
 
   @Post('public/checkout')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary:
@@ -109,6 +118,32 @@ export class EnrollmentController {
       dto,
       req.user,
     );
+  }
+
+  @Post('renew/checkout')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.ENROLLMENTS_READ_OWN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Start renewal payment for an existing enrollment (logged-in, no OTP)',
+  })
+  renewCheckout(
+    @Body() dto: RenewEnrollmentCheckoutDto,
+    @Req() req: { user: JwtPayload },
+  ) {
+    return this.enrollmentService.initiateRenewalCheckout(dto, req.user);
+  }
+
+  @Get('my/payment-history')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.ENROLLMENTS_READ_OWN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Payment ledger for all enrollments on the logged-in mobile number',
+  })
+  findMyPaymentHistory(@Req() req: { user: JwtPayload }) {
+    return this.enrollmentService.findPaymentHistoryByMobile(req.user.mobileNo!);
   }
 
   @Get('my')
@@ -147,6 +182,23 @@ export class EnrollmentController {
     return this.enrollmentService.findAllAdmin(query, req.user);
   }
 
+  @Get(':id/payment-history')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequireAnyPermissions(
+    PERMISSIONS.ENROLLMENTS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_READ_ASSIGNED_SPORT,
+  )
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Payment ledger for an enrollment (admin / assigned coach)',
+  })
+  paymentHistory(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: JwtPayload },
+  ) {
+    return this.enrollmentService.findEnrollmentPaymentHistory(id, req.user);
+  }
+
   @Get(':id')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)
@@ -158,41 +210,69 @@ export class EnrollmentController {
 
   @Patch(':id/deactivate')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)
+  @RequireAnyPermissions(
+    PERMISSIONS.ENROLLMENTS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_READ_ASSIGNED_SPORT,
+  )
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Deactivate an enrollment (admin)' })
+  @ApiOperation({
+    summary: 'Deactivate enrollment for one sport (admin / assigned coach)',
+  })
   deactivate(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateEnrollmentStatusDto,
     @Req() req: { user: JwtPayload },
   ) {
-    return this.enrollmentService.deactivateEnrollment(id, dto, req.user.sub);
+    return this.enrollmentService.deactivateEnrollment(
+      id,
+      dto,
+      req.user.sub,
+      req.user,
+    );
   }
 
   @Patch(':id/activate')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)
+  @RequireAnyPermissions(
+    PERMISSIONS.ENROLLMENTS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_READ_ASSIGNED_SPORT,
+  )
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Activate an enrollment (admin)' })
+  @ApiOperation({ summary: 'Activate an enrollment (admin / assigned coach)' })
   activate(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateEnrollmentStatusDto,
     @Req() req: { user: JwtPayload },
   ) {
-    return this.enrollmentService.activateEnrollment(id, dto, req.user.sub);
+    return this.enrollmentService.activateEnrollment(
+      id,
+      dto,
+      req.user.sub,
+      req.user,
+    );
   }
 
   @Patch(':id/extend-end-date')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)
+  @RequireAnyPermissions(
+    PERMISSIONS.ENROLLMENTS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_READ_ASSIGNED_SPORT,
+  )
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Extend an enrollment end date (admin)' })
+  @ApiOperation({
+    summary: 'Extend payment validity end date (by date or days)',
+  })
   extendEndDate(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ExtendEnrollmentEndDateDto,
     @Req() req: { user: JwtPayload },
   ) {
-    return this.enrollmentService.extendEndDate(id, dto, req.user.sub);
+    return this.enrollmentService.extendEndDate(
+      id,
+      dto,
+      req.user.sub,
+      req.user,
+    );
   }
 
   @Patch(':id')
@@ -212,11 +292,10 @@ export class EnrollmentController {
   @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Soft delete an enrollment (admin)' })
-  @ApiQuery({ name: 'deletedBy', required: false, type: Number })
   remove(
     @Param('id', ParseIntPipe) id: number,
-    @Query('deletedBy', new ParseIntPipe({ optional: true })) deletedBy?: number,
+    @Req() req: { user: JwtPayload },
   ) {
-    return this.enrollmentService.remove(id, deletedBy);
+    return this.enrollmentService.remove(id, req.user.sub);
   }
 }

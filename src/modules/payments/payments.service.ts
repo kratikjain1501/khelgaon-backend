@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -14,12 +15,16 @@ import { DatabaseService } from '../../database/database.service';
 import {
   bookings,
   enrollment,
+  paymentCheckout,
   paymentTransaction,
 } from '../../database/schema';
 import { BookingsService } from '../booking/bookings/bookings.service';
 import { EnrollmentService } from '../enrollment/enrollment.service';
 import { CreateHdfcPaymentSessionDto } from './dto/create-hdfc-payment-session.dto';
+import { verifyHdfcReturnUrlSignature } from './hdfc-return-signature.util';
 import { verifyHdfcWebhookSignature } from './hdfc-webhook-signature.util';
+import type { JwtPayload } from '../../common/types/jwt-payload.type';
+import { hasPermission, PERMISSIONS } from '../../common/constants/permissions.constants';
 import { HdfcSmartGatewayClient } from './hdfc-smartgateway.client';
 import { PaymentCheckoutService } from './payment-checkout.service';
 import {
@@ -42,6 +47,10 @@ import {
   normalizeGatewayReconcileResult,
   type GatewayReconcileWebhookResult,
 } from './payment-reconcile-result.util';
+import {
+  isOpenPaymentCheckoutStatus,
+  validateProvidedMobileMatchesOrderOwnership,
+} from './payment-order-ownership.util';
 
 type PaymentContext = {
   context: 'enrollment' | 'booking';
@@ -155,6 +164,19 @@ export class PaymentsService {
     }
 
     return formatHdfcAmount(paymentContext.totalFee);
+  }
+
+  private mustVerifyReturnSignature() {
+    const nodeEnv = this.configService.get<string>('nodeEnv', 'development');
+    const requireExplicit = this.configService.get<boolean>(
+      'hdfcSmartGateway.requireReturnSignature',
+      false,
+    );
+
+    return (
+      this.isHdfcEnabled() &&
+      (nodeEnv === 'production' || requireExplicit)
+    );
   }
 
   private mustVerifyWebhookSignature() {
@@ -408,6 +430,116 @@ export class PaymentsService {
     return paymentContext?.mobileNo ?? null;
   }
 
+  private assertClientMobileForGatewayOrder(input: {
+    providedMobile?: string;
+    checkout: typeof paymentCheckout.$inferSelect | null;
+    linkedRecordMobile?: string | null;
+  }) {
+    const ownership = validateProvidedMobileMatchesOrderOwnership(
+      input.providedMobile,
+      {
+        checkoutMobile: input.checkout?.mobileNo,
+        linkedRecordMobile: input.linkedRecordMobile,
+      },
+    );
+
+    if (!ownership.valid) {
+      throw new BadRequestException(ownership.message);
+    }
+  }
+
+  /**
+   * Server checkout still open: Order Status API is authoritative; fulfill when CHARGED.
+   * Runs before the linked-transaction path so a stray payment_transaction row cannot block fulfillment.
+   */
+  private async reconcileOpenPaymentCheckout(input: {
+    gatewayOrderId: string;
+    orderPayload: Record<string, unknown>;
+    gatewayStatus: string | null;
+    storedStatus: HdfcStoredPaymentStatus;
+    checkout: typeof paymentCheckout.$inferSelect;
+  }) {
+    const { gatewayOrderId, orderPayload, gatewayStatus, storedStatus, checkout } =
+      input;
+
+    const base = {
+      checkoutOnly: true as const,
+      ...this.buildReconcileExtras(
+        orderPayload,
+        gatewayOrderId,
+        gatewayStatus,
+      ),
+      context: null,
+      referenceId: null,
+    };
+
+    if (storedStatus === 'Paid') {
+      try {
+        await this.validatePaidAmountOrThrow({
+          expectedAmount: formatHdfcAmount(String(checkout.amount)),
+          orderPayload,
+          gatewayOrderId,
+        });
+      } catch (error) {
+        if (error instanceof BadRequestException) {
+          return {
+            ...base,
+            paymentStatus: 'Pending' as const,
+            amountMismatch: true,
+          };
+        }
+
+        throw error;
+      }
+
+      const fulfilled = await this.tryFulfillCheckoutOrder(
+        gatewayOrderId,
+        orderPayload,
+      );
+
+      return this.enrichWithCheckoutFulfillment(
+        gatewayOrderId,
+        {
+          ...base,
+          paymentStatus: 'Paid' as const,
+          fulfillmentCompleted: Boolean(fulfilled),
+          referenceId: fulfilled?.referenceId ?? null,
+          context: fulfilled?.context ?? null,
+        },
+        orderPayload,
+      );
+    }
+
+    if (storedStatus === 'Failed') {
+      if (isOpenPaymentCheckoutStatus(checkout.status)) {
+        await this.paymentCheckoutService.markFailed(
+          gatewayOrderId,
+          `HDFC status: ${gatewayStatus ?? 'FAILED'}`,
+        );
+      }
+    }
+
+    return this.enrichWithCheckoutFulfillment(
+      gatewayOrderId,
+      base as Record<string, unknown>,
+      orderPayload,
+    );
+  }
+
+  private async reconcileLinkedPaymentTransaction(
+    transaction: typeof paymentTransaction.$inferSelect,
+    orderPayload: Record<string, unknown>,
+    gatewayOrderId: string,
+  ) {
+    const result = await this.applyGatewayStatus(transaction, orderPayload);
+
+    return this.enrichWithCheckoutFulfillment(
+      gatewayOrderId,
+      result as Record<string, unknown>,
+      orderPayload,
+    );
+  }
+
   async reconcileGatewayOrder(
     gatewayOrderId: string,
     options?: {
@@ -415,8 +547,29 @@ export class PaymentsService {
       webhookPayload?: Record<string, unknown>;
     },
   ) {
+    const checkout =
+      await this.paymentCheckoutService.findByGatewayOrderId(gatewayOrderId);
+
+    const [transaction] = await this.databaseService.db
+      .select()
+      .from(paymentTransaction)
+      .where(eq(paymentTransaction.gatewayOrderId, gatewayOrderId))
+      .limit(1);
+
+    const paymentContext = transaction
+      ? await this.resolvePaymentContext(transaction.transactionId)
+      : null;
+
+    this.assertClientMobileForGatewayOrder({
+      providedMobile: options?.mobileNo,
+      checkout,
+      linkedRecordMobile: paymentContext?.mobileNo,
+    });
+
     const mobileNo =
       options?.mobileNo?.trim() ||
+      checkout?.mobileNo?.trim() ||
+      paymentContext?.mobileNo?.trim() ||
       (await this.resolveMobileForGatewayOrder(gatewayOrderId));
 
     if (!mobileNo) {
@@ -461,125 +614,37 @@ export class PaymentsService {
       typeof orderPayload.status === 'string' ? orderPayload.status : null;
     const storedStatus = mapHdfcOrderStatusToPaymentStatus(gatewayStatus);
 
-    const [transaction] = await this.databaseService.db
-      .select()
-      .from(paymentTransaction)
-      .where(eq(paymentTransaction.gatewayOrderId, gatewayOrderId))
-      .limit(1);
+    if (checkout && isOpenPaymentCheckoutStatus(checkout.status)) {
+      return this.reconcileOpenPaymentCheckout({
+        gatewayOrderId,
+        orderPayload,
+        gatewayStatus,
+        storedStatus,
+        checkout,
+      });
+    }
 
     if (transaction) {
-      if (
-        options?.mobileNo?.trim() &&
-        (await this.resolvePaymentContext(transaction.transactionId))
-          ?.mobileNo !== options.mobileNo.trim()
-      ) {
-        throw new BadRequestException(
-          'Mobile number does not match the payment record',
-        );
-      }
-
-      const result = await this.applyGatewayStatus(transaction, orderPayload);
-      const enriched = await this.enrichWithCheckoutFulfillment(
-        gatewayOrderId,
-        result as Record<string, unknown>,
+      return this.reconcileLinkedPaymentTransaction(
+        transaction,
         orderPayload,
+        gatewayOrderId,
       );
-
-      return enriched;
     }
 
-    const checkout =
-      await this.paymentCheckoutService.findByGatewayOrderId(gatewayOrderId);
-
-    if (checkout && options?.mobileNo?.trim()) {
-      if (checkout.mobileNo !== options.mobileNo.trim()) {
-        throw new BadRequestException(
-          'Mobile number does not match the payment checkout',
-        );
-      }
-    }
-
-    const base = {
-      checkoutOnly: true as const,
-      ...this.buildReconcileExtras(
-        orderPayload,
+    if (checkout) {
+      return this.reconcileOpenPaymentCheckout({
         gatewayOrderId,
+        orderPayload,
         gatewayStatus,
-      ),
-      context: null,
-      referenceId: null,
-    };
-
-    if (storedStatus === 'Paid') {
-      const checkoutRow =
-        checkout ??
-        (await this.paymentCheckoutService.findByGatewayOrderId(
-          gatewayOrderId,
-        ));
-
-      if (checkoutRow) {
-        try {
-          await this.validatePaidAmountOrThrow({
-            expectedAmount: formatHdfcAmount(String(checkoutRow.amount)),
-            orderPayload,
-            gatewayOrderId,
-          });
-        } catch (error) {
-          if (error instanceof BadRequestException) {
-            return {
-              ...base,
-              paymentStatus: 'Pending' as const,
-              amountMismatch: true,
-            };
-          }
-
-          throw error;
-        }
-      }
-
-      const fulfilled = await this.tryFulfillCheckoutOrder(
-        gatewayOrderId,
-        orderPayload,
-      );
-
-      return this.enrichWithCheckoutFulfillment(
-        gatewayOrderId,
-        {
-          ...base,
-          paymentStatus: 'Paid' as const,
-          fulfillmentCompleted: Boolean(fulfilled),
-          referenceId: fulfilled?.referenceId ?? null,
-          context: fulfilled?.context ?? null,
-        },
-        orderPayload,
-      );
+        storedStatus,
+        checkout,
+      });
     }
 
-    if (storedStatus === 'Failed') {
-      const checkoutRow =
-        checkout ??
-        (await this.paymentCheckoutService.findByGatewayOrderId(
-          gatewayOrderId,
-        ));
-
-      if (
-        checkoutRow &&
-        (checkoutRow.status === 'open' || checkoutRow.status === 'initiated')
-      ) {
-        await this.paymentCheckoutService.markFailed(
-          gatewayOrderId,
-          `HDFC status: ${gatewayStatus ?? 'FAILED'}`,
-        );
-      }
-    }
-
-    const enriched = await this.enrichWithCheckoutFulfillment(
-      gatewayOrderId,
-      base as Record<string, unknown>,
-      orderPayload,
+    throw new NotFoundException(
+      'No payment checkout or transaction found for this order',
     );
-
-    return enriched;
   }
 
   async createHdfcSession(dto: CreateHdfcPaymentSessionDto) {
@@ -863,6 +928,10 @@ export class PaymentsService {
       search.set('mobileNo', params.mobileNo.trim());
     }
 
+    if (params.paymentError?.trim()) {
+      search.set('paymentError', params.paymentError.trim());
+    }
+
     const query = search.toString();
     return `${base.replace(/\/$/, '')}/payment/return${query ? `?${query}` : ''}`;
   }
@@ -1011,13 +1080,141 @@ export class PaymentsService {
     }
   }
 
-  async confirmFromReturn(query: {
-    orderId?: string;
-    order_id?: string;
-    mobileNo?: string;
-  }) {
-    const gatewayOrderId = (query.orderId ?? query.order_id)?.trim();
-    let mobileNo = query.mobileNo?.trim();
+  /**
+   * Verify return_url HMAC when the gateway sent signature params (browser return).
+   * SPA confirm uses orderId only — signature was already checked on /hdfc/return.
+   */
+  private assertReturnSignatureOrThrow(
+    returnParams: Record<string, string>,
+    options?: { requireWhenUnsigned?: boolean },
+  ) {
+    const responseKey = this.configService.get<string>(
+      'hdfcSmartGateway.responseKey',
+    );
+    const signature = returnParams.signature;
+    const hasSignature = Boolean(signature?.trim());
+
+    if (this.mustVerifyReturnSignature() && !responseKey?.trim()) {
+      throw new ServiceUnavailableException(
+        'HDFC return signature verification is required but HDFC_SMARTGATEWAY_RESPONSE_KEY is missing',
+      );
+    }
+
+    if (
+      !hasSignature &&
+      this.mustVerifyReturnSignature() &&
+      options?.requireWhenUnsigned
+    ) {
+      throw new UnauthorizedException(
+        'Missing payment return signature — enable signed responses in HDFC dashboard',
+      );
+    }
+
+    if (!hasSignature) {
+      return;
+    }
+
+    if (responseKey?.trim()) {
+      const valid = verifyHdfcReturnUrlSignature({
+        params: returnParams,
+        responseKey,
+        signature,
+        signatureAlgorithm: returnParams.signature_algorithm,
+      });
+
+      if (!valid) {
+        throw new UnauthorizedException('Invalid payment return signature');
+      }
+    }
+  }
+
+  /**
+   * Browser return_url (GET/POST): verify signature, sync via Order Status API, redirect to SPA.
+   * Never trust ?status= from the gateway without server-side order status.
+   */
+  async handleHdfcBrowserReturn(returnParams: Record<string, string>) {
+    const gatewayOrderId = (
+      returnParams.orderId ??
+      returnParams.order_id
+    )?.trim();
+
+    try {
+      this.assertReturnSignatureOrThrow(returnParams, {
+        requireWhenUnsigned: true,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `HDFC return signature check failed order=${
+          gatewayOrderId ?? 'unknown'
+        }: ${
+          error instanceof Error ? error.message : String(error)
+        }. Proceeding with Order Status API (authoritative per HDFC docs).`,
+      );
+
+      if (
+        this.mustVerifyReturnSignature() &&
+        !gatewayOrderId &&
+        this.configService.get<boolean>(
+          'hdfcSmartGateway.strictReturnSignature',
+          false,
+        )
+      ) {
+        throw error;
+      }
+    }
+
+    let mobileNo: string | undefined = returnParams.mobileNo?.trim();
+
+    if (!gatewayOrderId) {
+      return {
+        redirectUrl: this.buildFrontendReturnRedirectUrl({
+          paymentError: 'missing_order',
+        }),
+      };
+    }
+
+    if (!mobileNo) {
+      mobileNo =
+        (await this.resolveMobileForGatewayOrder(gatewayOrderId)) ?? undefined;
+    }
+
+    if (mobileNo) {
+      try {
+        await this.reconcileGatewayOrder(gatewayOrderId, { mobileNo });
+      } catch (error) {
+        this.logger.warn(
+          `Return URL reconcile for ${gatewayOrderId}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    return {
+      redirectUrl: this.buildFrontendReturnRedirectUrl({
+        orderId: gatewayOrderId,
+        mobileNo,
+      }),
+    };
+  }
+
+  async confirmFromReturn(
+    query: Record<string, string | undefined>,
+  ) {
+    const returnParams: Record<string, string> = {};
+
+    for (const [key, value] of Object.entries(query)) {
+      if (typeof value === 'string' && value.trim().length > 0) {
+        returnParams[key] = value.trim();
+      }
+    }
+
+    this.assertReturnSignatureOrThrow(returnParams);
+
+    const gatewayOrderId = (
+      returnParams.orderId ?? returnParams.order_id
+    )?.trim();
+    let mobileNo: string | undefined = returnParams.mobileNo?.trim();
 
     if (!gatewayOrderId) {
       throw new BadRequestException('orderId is required');
@@ -1032,6 +1229,61 @@ export class PaymentsService {
       throw new BadRequestException(
         'Unable to verify this payment order. Use the same browser you started payment from, or contact support with your order reference.',
       );
+    }
+
+    return this.reconcileGatewayOrder(gatewayOrderId, { mobileNo });
+  }
+
+  async assertActingUserOwnsGatewayOrder(
+    gatewayOrderId: string,
+    actingUser: JwtPayload,
+  ) {
+    if (hasPermission(actingUser.permissions, PERMISSIONS.PAYMENTS_MANAGE)) {
+      return;
+    }
+
+    const sessionMobile = actingUser.mobileNo?.trim();
+
+    if (!sessionMobile) {
+      throw new ForbiddenException(
+        'Sign in with the mobile number used for this payment',
+      );
+    }
+
+    const checkout =
+      await this.paymentCheckoutService.findByGatewayOrderId(gatewayOrderId);
+
+    if (checkout && checkout.mobileNo === sessionMobile) {
+      return;
+    }
+
+    const transaction = await this.findTransactionByGatewayOrderId(
+      gatewayOrderId,
+    );
+
+    if (transaction) {
+      const ctx = await this.resolvePaymentContext(transaction.transactionId);
+
+      if (ctx?.mobileNo === sessionMobile) {
+        return;
+      }
+    }
+
+    throw new ForbiddenException('You cannot access this payment order');
+  }
+
+  async getOrderStatusForActingUser(
+    gatewayOrderId: string,
+    actingUser: JwtPayload,
+  ) {
+    await this.assertActingUserOwnsGatewayOrder(gatewayOrderId, actingUser);
+
+    const mobileNo =
+      (await this.resolveMobileForGatewayOrder(gatewayOrderId)) ??
+      actingUser.mobileNo?.trim();
+
+    if (!mobileNo) {
+      throw new BadRequestException('Unable to resolve customer for this order');
     }
 
     return this.reconcileGatewayOrder(gatewayOrderId, { mobileNo });

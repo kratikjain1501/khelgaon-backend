@@ -14,6 +14,7 @@ import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { DatabaseService } from '../../database/database.service';
 import { user, userDetail } from '../../database/schema';
 import { AuthorizationService } from '../auth/authorization.service';
+import { PublicProfileService } from '../public-profile/public-profile.service';
 
 export type IdCardDto = {
   cardKey: string;
@@ -33,6 +34,8 @@ export type IdCardDto = {
 export type VerifiedIdCardDto = {
   valid: true;
   userId: number;
+  publicProfileId: string;
+  profileUrl: string;
   roleName: IdCardEligibleRole;
   cardTitle: string;
   roleLabel: string;
@@ -49,6 +52,7 @@ export class IdCardsService {
     private readonly databaseService: DatabaseService,
     private readonly authorizationService: AuthorizationService,
     private readonly configService: ConfigService,
+    private readonly publicProfileService: PublicProfileService,
   ) {}
 
   async getMyCards(actingUser: JwtPayload): Promise<IdCardDto[]> {
@@ -130,6 +134,7 @@ export class IdCardsService {
     const [record] = await this.databaseService.db
       .select({
         userId: user.userId,
+        publicProfileId: user.publicProfileId,
         name: user.name,
         fatherName: user.fatherName,
         aadharNo: user.aadharNo,
@@ -171,9 +176,9 @@ export class IdCardsService {
       fatherName,
       aadharNo: profile.aadharNo,
       mobileNo: profile.mobileNo,
-      memberId: this.formatMemberId(profile.userId),
+      memberId: this.formatMemberId(profile.publicProfileId),
       photoUrl: profile.photoUrl?.trim() || this.resolveDefaultPhotoUrl(),
-      verifyUrl: this.buildVerifyUrl(profile.userId, roleName),
+      verifyUrl: this.buildVerifyUrl(profile.publicProfileId, roleName),
     };
   }
 
@@ -185,15 +190,22 @@ export class IdCardsService {
     const fatherName = profile.detailFatherName?.trim() || profile.fatherName;
     const roleLabel = ID_CARD_ROLE_LABELS[roleName];
 
+    const profileUrl = this.buildVerifyUrl(
+      profile.publicProfileId,
+      roleName,
+    ).split('?')[0];
+
     return {
       valid: true,
       userId: profile.userId,
+      publicProfileId: profile.publicProfileId,
+      profileUrl,
       roleName,
       cardTitle: `Khelgaon ${roleLabel} Card`,
       roleLabel,
       holderName,
       fatherName,
-      memberId: this.formatMemberId(profile.userId),
+      memberId: this.formatMemberId(profile.publicProfileId),
       photoUrl: profile.photoUrl?.trim() || this.resolveDefaultPhotoUrl(),
       aadharMasked: this.maskAadhar(profile.aadharNo),
     };
@@ -227,15 +239,18 @@ export class IdCardsService {
     return `${origin}${path}`;
   }
 
-  private buildVerifyUrl(userId: number, roleName: IdCardEligibleRole) {
-    const origin = this.resolveFrontendOrigin();
+  private buildVerifyUrl(
+    publicProfileId: string,
+    roleName: IdCardEligibleRole,
+  ) {
+    const base = this.publicProfileService.buildProfileUrl(publicProfileId);
     const params = new URLSearchParams({ role: roleName });
 
-    return `${origin.replace(/\/$/, '')}/card/verify/${userId}?${params.toString()}`;
+    return `${base}?${params.toString()}`;
   }
 
-  private formatMemberId(userId: number) {
-    return `KG-${String(userId).padStart(6, '0')}`;
+  private formatMemberId(publicProfileId: string) {
+    return `KG-${publicProfileId.slice(0, 10).toUpperCase()}`;
   }
 
   private maskAadhar(aadharNo: string) {

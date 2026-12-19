@@ -8,5 +8,6 @@ export const sports = pgTable('sports', {
   registrationFee: numeric('registration_fee', { precision: 10, scale: 2 })
     .notNull()
     .default('0.00'),
+  imageUrl: text('image_url'),
   ...defaultColumns,
 });

@@ -14,7 +14,11 @@ export const user = pgTable(
     name: text('name').notNull(),
     fatherName: text('father_name').notNull(),
     feeConcession: integer('fee_concession').notNull(),
+    publicProfileId: text('public_profile_id').notNull(),
     ...defaultColumns,
   },
-  (table) => [uniqueIndex('user_username_unique').on(table.username)],
+  (table) => [
+    uniqueIndex('user_username_unique').on(table.username),
+    uniqueIndex('user_public_profile_id_unique').on(table.publicProfileId),
+  ],
 );

@@ -35,5 +35,9 @@ export const enrollment = pgTable('enrollment', {
   registrationDate: date('registration_date').notNull(),
   startDate: date('start_date').notNull(),
   endDate: date('end_date').notNull(),
+  /** Next renewal starts on payment date when 1 (after coach/admin re-activate). */
+  renewalAnchorPaymentDate: integer('renewal_anchor_payment_date')
+    .default(0)
+    .notNull(),
   ...defaultColumns,
 });

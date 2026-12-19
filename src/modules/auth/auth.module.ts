@@ -22,7 +22,7 @@ import { AuthService } from './auth.service';
           'khelgaon-dev-secret-change-in-production',
         ),
         signOptions: {
-          expiresIn: configService.get('jwt.expiresIn', '7d') as `${number}d`,
+          expiresIn: configService.get('jwt.expiresIn', '24h') as `${number}h`,
         },
       }),
     }),

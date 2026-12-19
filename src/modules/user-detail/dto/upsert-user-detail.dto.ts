@@ -9,4 +9,5 @@ export class UpsertUserDetailDto {
   dateOfBirth?: string | null;
   emergencyNumber?: string | null;
   occupation?: string | null;
+  photoUrl?: string | null;
 }

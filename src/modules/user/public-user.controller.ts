@@ -20,11 +20,14 @@ export class PublicUserController {
       'Look up user profile by Aadhar for form prefill (requires verified OTP token)',
   })
   async lookupByAadhar(@Body() dto: LookupUserByAadharDto) {
-    await this.otpService.assertActiveVerificationToken(
+    const verification = await this.otpService.assertActiveVerificationToken(
       dto.verificationToken,
       dto.purpose,
     );
 
-    return this.userService.lookupByAadhar(dto.aadharNo);
+    return this.userService.lookupByAadharForVerifiedSession(
+      dto.aadharNo,
+      verification.mobileNo,
+    );
   }
 }

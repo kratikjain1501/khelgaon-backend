@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Request } from 'express';
 import type { JwtPayload } from '../types/jwt-payload.type';
+import { extractAccessToken } from '../utils/extract-access-token.util';
 
 @Injectable()
 export class OptionalJwtAuthGuard implements CanActivate {
@@ -9,13 +10,11 @@ export class OptionalJwtAuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
-    const authorization = request.headers.authorization;
+    const token = extractAccessToken(request);
 
-    if (!authorization?.startsWith('Bearer ')) {
+    if (!token) {
       return true;
     }
-
-    const token = authorization.slice(7);
 
     try {
       request.user = await this.jwtService.verifyAsync<JwtPayload>(token);

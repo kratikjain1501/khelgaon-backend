@@ -31,7 +31,8 @@
     "db:seed": "ts-node --transpile-only scripts/seed-super-admin.ts",
     "db:verify-roles": "ts-node --transpile-only scripts/verify-roles.ts",
     "db:backfill-enrollments": "ts-node --transpile-only scripts/backfill-enrollment-data.ts",
-    "db:check-enrollments": "ts-node --transpile-only scripts/check-recent-enrollments.ts"
+    "db:check-enrollments": "ts-node --transpile-only scripts/check-recent-enrollments.ts",
+    "db:set-enrollment-expiry": "ts-node --transpile-only scripts/set-enrollment-expiry-for-mobile.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
@@ -42,6 +43,8 @@
     "@nestjs/swagger": "^11.4.4",
     "@nestjs/throttler": "^6.4.0",
     "bcrypt": "^6.0.0",
+    "cookie-parser": "^1.4.7",
+    "helmet": "^8.1.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "drizzle-orm": "^0.45.2",
@@ -56,6 +59,7 @@
     "@nestjs/schematics": "^11.0.0",
     "@nestjs/testing": "^11.0.1",
     "@types/bcrypt": "^6.0.0",
+    "@types/cookie-parser": "^1.4.8",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",

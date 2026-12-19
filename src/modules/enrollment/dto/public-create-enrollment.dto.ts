@@ -111,13 +111,6 @@ export class PublicCreateEnrollmentDto {
   @Matches(/^\d{10}$/, { message: 'emergencyNumber must be a 10-digit number' })
   emergencyNumber: string;
 
-  @ApiProperty({ example: 'Student' })
-  @TrimString()
-  @IsString()
-  @IsNotEmpty()
-  @Length(2, 80)
-  occupation: string;
-
   @ApiProperty({ example: 1, minimum: VALIDATION.POSITIVE_ID.MIN })
   @Type(() => Number)
   @IsInt()
@@ -143,6 +136,16 @@ export class PublicCreateEnrollmentDto {
   @IsInt()
   @Min(VALIDATION.POSITIVE_ID.MIN)
   slotId: number;
+
+  @ApiPropertyOptional({
+    description:
+      'When set, extends this enrollment after payment (renewal / period change)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(VALIDATION.POSITIVE_ID.MIN)
+  renewEnrollmentId?: number;
 
   @ApiPropertyOptional({
     example: 500,

@@ -7,6 +7,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { Request } from 'express';
 import type { JwtPayload } from '../types/jwt-payload.type';
+import { extractAccessToken } from '../utils/extract-access-token.util';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -14,13 +15,11 @@ export class JwtAuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
-    const authorization = request.headers.authorization;
+    const token = extractAccessToken(request);
 
-    if (!authorization?.startsWith('Bearer ')) {
+    if (!token) {
       throw new UnauthorizedException('Missing access token');
     }
-
-    const token = authorization.slice(7);
 
     try {
       request.user = await this.jwtService.verifyAsync<JwtPayload>(token);

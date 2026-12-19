@@ -37,6 +37,7 @@ import {
   MEMBER_ROLE,
 } from '../../../common/constants/role.constants';
 import type { JwtPayload } from '../../../common/types/jwt-payload.type';
+import { generatePublicProfileId } from '../../../common/utils/public-profile-id.util';
 import {
   bookingFees,
   bookingSlot,
@@ -717,6 +718,7 @@ export class BookingsService {
           name: dto.name,
           fatherName: '-',
           feeConcession: 0,
+          publicProfileId: generatePublicProfileId(),
           isActive: 1,
           createdOn: now,
           modifiedOn: now,
@@ -1133,14 +1135,9 @@ export class BookingsService {
         );
       }
     } else {
-      const checkout =
-        await this.paymentCheckoutService.findByGatewayOrderId(dto.orderId);
-
-      if (!checkout || checkout.context !== 'booking') {
-        throw new UnauthorizedException(
-          'Missing checkout session for this payment order',
-        );
-      }
+      throw new UnauthorizedException(
+        'Missing booking checkout token for this payment order',
+      );
     }
 
     return this.fulfillBookingFromCheckout(dto.orderId, undefined, actingUser);

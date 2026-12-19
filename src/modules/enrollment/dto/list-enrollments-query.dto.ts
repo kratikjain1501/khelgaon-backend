@@ -13,6 +13,13 @@ import {
 export const ENROLLMENT_STATUS_FILTERS = ['active', 'inactive', 'all'] as const;
 export type EnrollmentStatusFilter =
   (typeof ENROLLMENT_STATUS_FILTERS)[number];
+
+export const ENROLLMENT_PAYMENT_DUE_FILTERS = [
+  'overdue',
+  'due_soon',
+] as const;
+export type EnrollmentPaymentDueFilter =
+  (typeof ENROLLMENT_PAYMENT_DUE_FILTERS)[number];
 import { TrimString } from '../../../common/decorators/trim-string.decorator';
 
 export class ListEnrollmentsQueryDto {
@@ -62,6 +69,15 @@ export class ListEnrollmentsQueryDto {
   @IsOptional()
   @IsIn(ENROLLMENT_STATUS_FILTERS)
   status?: EnrollmentStatusFilter = 'active';
+
+  @ApiPropertyOptional({
+    enum: ENROLLMENT_PAYMENT_DUE_FILTERS,
+    description:
+      'Filter by payment validity end date (active paid enrollments only)',
+  })
+  @IsOptional()
+  @IsIn(ENROLLMENT_PAYMENT_DUE_FILTERS)
+  paymentDue?: EnrollmentPaymentDueFilter;
 
   @ApiPropertyOptional({ default: 1, minimum: 1 })
   @IsOptional()

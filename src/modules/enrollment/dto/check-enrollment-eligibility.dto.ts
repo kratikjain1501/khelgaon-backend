@@ -1,6 +1,6 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsString, Matches, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, Matches, Min } from 'class-validator';
 import { VALIDATION } from '../../../common/constants/validation.constants';
 import { TrimString } from '../../../common/decorators/trim-string.decorator';
 
@@ -16,4 +16,13 @@ export class CheckEnrollmentEligibilityDto {
   @IsInt()
   @Min(VALIDATION.POSITIVE_ID.MIN)
   sportsId: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Verified enrollment OTP token — required to receive renewal enrollment id hints',
+  })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  verificationToken?: string;
 }
