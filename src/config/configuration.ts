@@ -29,6 +29,7 @@ export default () => ({
       10,
     ),
     dailySendCapPerMobile: parseInt(process.env.OTP_DAILY_SEND_CAP_MOBILE ?? '20', 10),
+    dailySendCapPerIp: parseInt(process.env.OTP_DAILY_SEND_CAP_IP ?? '60', 10),
     msg91: {
       authKey: process.env.MSG91_AUTH_KEY,
       widgetId: process.env.MSG91_WIDGET_ID,
@@ -56,10 +57,6 @@ export default () => ({
       `http://localhost:${process.env.PORT ?? '3000'}/api/payments/hdfc/return`,
     requireWebhookSignature:
       process.env.HDFC_SMARTGATEWAY_REQUIRE_WEBHOOK_SIGNATURE === 'true',
-    requireReturnSignature:
-      process.env.HDFC_SMARTGATEWAY_REQUIRE_RETURN_SIGNATURE === 'true',
-    strictReturnSignature:
-      process.env.HDFC_SMARTGATEWAY_STRICT_RETURN_SIGNATURE === 'true',
     webhookUsername: process.env.HDFC_WEBHOOK_USERNAME,
     webhookPassword: process.env.HDFC_WEBHOOK_PASSWORD,
     webhookAllowedIps: process.env.HDFC_WEBHOOK_ALLOWED_IPS ?? '',

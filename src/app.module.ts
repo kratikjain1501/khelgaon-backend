@@ -19,6 +19,7 @@ import { PublicProfileModule } from './modules/public-profile/public-profile.mod
 import { PaymentTransactionModule } from './modules/payment-transaction/payment-transaction.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { RoleModule } from './modules/role/role.module';
+import { SiteContentModule } from './modules/site-content/site-content.module';
 import { SlotModule } from './modules/slot/slot.module';
 import { SportsModule } from './modules/sports/sports.module';
 import { SportsSubCategoryModule } from './modules/sports-sub-category/sports-sub-category.module';
@@ -54,6 +55,7 @@ import { WorkflowActionModule } from './modules/workflow-action/workflow-action.
     IdCardsModule,
     MembersModule,
     PublicProfileModule,
+    SiteContentModule,
   ],
   providers: [
     {

@@ -11,7 +11,17 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { VALIDATION } from '../../../common/constants/validation.constants';
+import {
+  AADHAR_NO_MESSAGE,
+  AADHAR_NO_PATTERN,
+  EMERGENCY_NO_MESSAGE,
+  EMERGENCY_NO_PATTERN,
+  MOBILE_NO_MESSAGE,
+  MOBILE_NO_PATTERN,
+  PINCODE_MESSAGE,
+  PINCODE_PATTERN,
+  VALIDATION,
+} from '../../../common/constants/validation.constants';
 import { TrimString } from '../../../common/decorators/trim-string.decorator';
 
 export class PublicCreateEnrollmentDto {
@@ -24,13 +34,13 @@ export class PublicCreateEnrollmentDto {
   @ApiProperty({ example: '897610770215' })
   @TrimString()
   @IsString()
-  @Matches(/^\d{12}$/, { message: 'aadharNo must be a 12-digit number' })
+  @Matches(AADHAR_NO_PATTERN, { message: AADHAR_NO_MESSAGE })
   aadharNo: string;
 
   @ApiProperty({ example: '8302207268' })
   @TrimString()
   @IsString()
-  @Matches(/^\d{10}$/, { message: 'mobileNo must be a 10-digit number' })
+  @Matches(MOBILE_NO_PATTERN, { message: MOBILE_NO_MESSAGE })
   mobileNo: string;
 
   @ApiProperty({ example: 'Rahul Sharma' })
@@ -98,7 +108,7 @@ export class PublicCreateEnrollmentDto {
   @ApiProperty({ example: '302001' })
   @TrimString()
   @IsString()
-  @Matches(/^\d{6}$/, { message: 'pincode must be a 6-digit number' })
+  @Matches(PINCODE_PATTERN, { message: PINCODE_MESSAGE })
   pincode: string;
 
   @ApiProperty({ example: '2010-05-15' })
@@ -108,7 +118,7 @@ export class PublicCreateEnrollmentDto {
   @ApiProperty({ example: '9876543210' })
   @TrimString()
   @IsString()
-  @Matches(/^\d{10}$/, { message: 'emergencyNumber must be a 10-digit number' })
+  @Matches(EMERGENCY_NO_PATTERN, { message: EMERGENCY_NO_MESSAGE })
   emergencyNumber: string;
 
   @ApiProperty({ example: 1, minimum: VALIDATION.POSITIVE_ID.MIN })
@@ -155,4 +165,15 @@ export class PublicCreateEnrollmentDto {
   @Type(() => Number)
   @Min(0)
   adminDiscountAmount?: number;
+
+  @ApiPropertyOptional({
+    example: 12,
+    description:
+      'User id picked from the member household list (the member or a linked family member). The member discount applies only when this is set and matches aadharNo.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(VALIDATION.POSITIVE_ID.MIN)
+  selectedFamilyUserId?: number;
 }

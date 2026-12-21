@@ -1,8 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Min, ValidateIf } from 'class-validator';
+import {
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 import { TrimString } from '../../../common/decorators/trim-string.decorator';
-import { VALIDATION } from '../../../common/constants/validation.constants';
+import {
+  AADHAR_NO_MESSAGE,
+  AADHAR_NO_PATTERN,
+  VALIDATION,
+} from '../../../common/constants/validation.constants';
 
 export class CalculateEnrollmentFeesDto {
   @ApiProperty({ example: 1, minimum: VALIDATION.POSITIVE_ID.MIN })
@@ -47,5 +58,17 @@ export class CalculateEnrollmentFeesDto {
   @IsOptional()
   @TrimString()
   @IsString()
+  @Matches(AADHAR_NO_PATTERN, { message: AADHAR_NO_MESSAGE })
   aadharNo?: string;
+
+  @ApiPropertyOptional({
+    example: 12,
+    description:
+      'User id picked from the member household list; the member discount is quoted only when this is set',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(VALIDATION.POSITIVE_ID.MIN)
+  selectedFamilyUserId?: number;
 }

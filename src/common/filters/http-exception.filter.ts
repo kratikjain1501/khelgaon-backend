@@ -7,10 +7,6 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import {
-  isDrizzleQueryError,
-  resolveDrizzlePublicMessage,
-} from '../utils/drizzle-error.util';
 
 @Catch()
 export class GlobalHttpExceptionFilter implements ExceptionFilter {
@@ -23,7 +19,7 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
-    let status =
+    const status =
       exception instanceof HttpException
         ? exception.getStatus()
         : HttpStatus.INTERNAL_SERVER_ERROR;
@@ -38,18 +34,8 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
         const raw = (body as { message: string | string[] }).message;
         message = Array.isArray(raw) ? raw.join(', ') : raw;
       }
-    } else if (isDrizzleQueryError(exception)) {
-      const resolved = resolveDrizzlePublicMessage(
-        exception,
-        this.isProduction,
-      );
-      status = resolved.status;
-      message = resolved.message;
     } else if (!this.isProduction && exception instanceof Error) {
       message = exception.message;
-    } else if (exception instanceof Error) {
-      message =
-        'An unexpected error occurred. Please try again or contact support.';
     }
 
     if (status >= 500) {

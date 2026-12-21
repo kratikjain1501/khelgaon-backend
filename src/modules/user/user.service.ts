@@ -502,31 +502,14 @@ export class UserService {
       throw new BadRequestException('User is already inactive');
     }
 
-    const now = new Date();
-
     await this.databaseService.db
       .update(user)
       .set({
         isActive: 0,
         modifiedBy: modifiedBy ?? null,
-        modifiedOn: now,
+        modifiedOn: new Date(),
       })
       .where(eq(user.userId, id));
-
-    await this.databaseService.db
-      .update(enrollment)
-      .set({
-        isActive: 0,
-        modifiedBy: modifiedBy ?? null,
-        modifiedOn: now,
-      })
-      .where(
-        and(
-          eq(enrollment.userId, id),
-          eq(enrollment.isDeleted, 0),
-          eq(enrollment.isActive, 1),
-        ),
-      );
 
     return this.getAdminUserById(id);
   }

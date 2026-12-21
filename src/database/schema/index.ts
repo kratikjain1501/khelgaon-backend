@@ -23,3 +23,4 @@ export * from './booking-fees.schema';
 export * from './bookings.schema';
 export * from './workflow-action.schema';
 export * from './workflow.schema';
+export * from './site-content.schema';

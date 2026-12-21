@@ -1,5 +1,4 @@
 import { Logger } from '@nestjs/common';
-import { validateHdfcSmartGatewayWhenEnabled } from './validate-hdfc.config';
 
 const DEV_JWT_SECRET = 'khelgaon-dev-secret-change-in-production';
 
@@ -8,8 +7,6 @@ export function validateEnvironmentAtStartup(
 ): void {
   const nodeEnv = env.NODE_ENV ?? 'development';
   const logger = new Logger('ConfigValidation');
-
-  validateHdfcSmartGatewayWhenEnabled(env, logger);
 
   if (nodeEnv !== 'production') {
     if (env.OTP_PROVIDER === 'fixed') {
@@ -62,20 +59,6 @@ export function validateEnvironmentAtStartup(
       throw new Error(
         `HDFC payment is enabled but missing: ${hdfcMissing.join(', ')}`,
       );
-    }
-
-    if (!env.HDFC_SMARTGATEWAY_RETURN_URL?.trim().startsWith('https://')) {
-      throw new Error(
-        'HDFC_SMARTGATEWAY_RETURN_URL must use HTTPS in production.',
-      );
-    }
-
-    if (env.HDFC_SMARTGATEWAY_REQUIRE_RETURN_SIGNATURE !== 'false') {
-      if (env.HDFC_SMARTGATEWAY_REQUIRE_RETURN_SIGNATURE !== 'true') {
-        logger.warn(
-          'Set HDFC_SMARTGATEWAY_REQUIRE_RETURN_SIGNATURE=true in production (signed return_url).',
-        );
-      }
     }
 
     if (env.HDFC_WEBHOOK_REQUIRE_IP_ALLOWLIST === 'true') {

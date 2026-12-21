@@ -10,23 +10,34 @@ import {
   Matches,
   Min,
 } from 'class-validator';
+import {
+  AADHAR_NO_MESSAGE,
+  AADHAR_NO_PATTERN,
+  MOBILE_NO_MESSAGE,
+  MOBILE_NO_PATTERN,
+  VALIDATION,
+} from '../../../common/constants/validation.constants';
+import { TrimString } from '../../../common/decorators/trim-string.decorator';
 
 export class CreateUserDto extends AuditCreateFieldsDto {
   @ApiProperty({ example: '123456789012' })
+  @TrimString()
   @IsString()
-  @Length(12, 12)
-  @Matches(/^\d{12}$/, { message: 'aadharNo must be exactly 12 digits' })
+  @Matches(AADHAR_NO_PATTERN, { message: AADHAR_NO_MESSAGE })
   aadharNo: string;
 
   @ApiProperty({ example: '9876543210' })
+  @TrimString()
   @IsString()
   @IsNotEmpty()
-  @Matches(/^\d{10}$/, { message: 'mobileNo must be a 10-digit number' })
+  @Matches(MOBILE_NO_PATTERN, { message: MOBILE_NO_MESSAGE })
   mobileNo: string;
 
   @ApiProperty({ example: 'Rahul Sharma' })
+  @TrimString()
   @IsString()
   @IsNotEmpty()
+  @Length(VALIDATION.STUDENT_NAME.MIN, VALIDATION.STUDENT_NAME.MAX)
   name: string;
 
   @ApiPropertyOptional({ example: 'Rajesh Sharma' })

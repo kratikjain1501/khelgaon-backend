@@ -22,6 +22,7 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { CalculateEnrollmentFeesDto } from './dto/calculate-enrollment-fees.dto';
 import { CheckEnrollmentEligibilityDto } from './dto/check-enrollment-eligibility.dto';
+import { HouseholdEnrollmentOptionsDto } from './dto/household-enrollment-options.dto';
 import { InitiateEnrollmentVerificationDto } from './dto/initiate-enrollment-verification.dto';
 import { CreateEnrollmentDto } from './dto/create-enrollment.dto';
 import { ListEnrollmentsQueryDto } from './dto/list-enrollments-query.dto';
@@ -76,6 +77,20 @@ export class EnrollmentController {
       dto,
       req.user,
     );
+  }
+
+  @Post('household-options')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary:
+      'List the member and family on a verified mobile (picking one enables the member discount)',
+  })
+  householdOptions(
+    @Body() dto: HouseholdEnrollmentOptionsDto,
+    @Req() req: { user?: JwtPayload },
+  ) {
+    return this.enrollmentService.getHouseholdEnrollmentOptions(dto, req.user);
   }
 
   @Post('public')

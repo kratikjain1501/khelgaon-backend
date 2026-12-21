@@ -39,7 +39,8 @@ export class MembersService {
   private isAdmin(actingUser?: JwtPayload) {
     return (
       actingUser?.roles?.some((r) => r.roleName === SUPER_ADMIN_ROLE) ||
-      hasPermission(actingUser?.permissions, PERMISSIONS.USERS_MANAGE)
+      hasPermission(actingUser?.permissions, PERMISSIONS.USERS_MANAGE) ||
+      hasPermission(actingUser?.permissions, PERMISSIONS.ENROLLMENTS_MANAGE)
     );
   }
 
@@ -87,7 +88,7 @@ export class MembersService {
 
   /**
    * OTP parents often log in as a student user id; family links attach to the
-   * household Member account for the same mobile (created or promoted on demand).
+   * Member account on the same mobile. Non-members are never promoted here.
    */
   private async resolveHouseholdMemberUserId(actingUser: JwtPayload) {
     if (await this.userHasRoleName(actingUser.sub, MEMBER_ROLE)) {
@@ -110,14 +111,9 @@ export class MembersService {
       }
     }
 
-    const householdHead = linkedUsers[0];
-    await this.ensureUserHasRole(
-      householdHead.userId,
-      MEMBER_ROLE,
-      actingUser.sub,
+    throw new ForbiddenException(
+      'Only Khelgaon members can add family members. Ask the admin to register you as a member first.',
     );
-
-    return householdHead.userId;
   }
 
   private async getRoleId(roleName: string) {
@@ -460,6 +456,8 @@ export class MembersService {
       dto.fatherName !== undefined ||
       dto.address !== undefined ||
       dto.pincode !== undefined ||
+      dto.bloodGroup !== undefined ||
+      dto.dateOfBirth !== undefined ||
       dto.emergencyNumber !== undefined ||
       dto.photoUrl !== undefined
     ) {
@@ -470,14 +468,21 @@ export class MembersService {
         .limit(1);
 
       if (familyUser) {
+        const detail = await this.userDetailService.findByUserId(
+          link.familyUserId,
+        );
+
         await this.userDetailService.upsertForUser({
           userId: link.familyUserId,
           name: dto.name?.trim() ?? familyUser.name,
           fatherName: dto.fatherName?.trim() ?? familyUser.fatherName,
-          correspondenceAddress: dto.address ?? undefined,
-          permanentAddress: dto.address ?? undefined,
-          pincode: dto.pincode ?? undefined,
-          emergencyNumber: dto.emergencyNumber ?? undefined,
+          correspondenceAddress: dto.address ?? detail?.correspondenceAddress,
+          permanentAddress: dto.address ?? detail?.permanentAddress,
+          pincode: dto.pincode ?? detail?.pincode,
+          bloodGroup: dto.bloodGroup ?? detail?.bloodGroup,
+          dateOfBirth: dto.dateOfBirth ?? detail?.dateOfBirth,
+          emergencyNumber: dto.emergencyNumber ?? detail?.emergencyNumber,
+          occupation: detail?.occupation,
           photoUrl: dto.photoUrl ?? undefined,
         });
       }

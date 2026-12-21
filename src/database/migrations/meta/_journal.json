@@ -246,6 +246,13 @@
       "when": 1780123000000,
       "tag": "0034_enrollment_payment_ledger_deleted_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1780124000000,
+      "tag": "0035_site_content",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,10 @@ import {
   Min,
 } from 'class-validator';
 import { AuditUpdateFieldsDto } from '../../../../common/dto/audit-fields.dto';
+import {
+  MOBILE_NO_MESSAGE,
+  MOBILE_NO_PATTERN,
+} from '../../../../common/constants/validation.constants';
 import { TrimString } from '../../../../common/decorators/trim-string.decorator';
 
 export class UpdateBookingDto extends AuditUpdateFieldsDto {
@@ -16,7 +20,7 @@ export class UpdateBookingDto extends AuditUpdateFieldsDto {
   @IsOptional()
   @TrimString()
   @IsString()
-  @Matches(/^\d{10}$/, { message: 'mobileNo must be a 10-digit number' })
+  @Matches(MOBILE_NO_PATTERN, { message: MOBILE_NO_MESSAGE })
   mobileNo?: string;
 
   @ApiPropertyOptional({ example: '2026-06-20' })

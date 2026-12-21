@@ -30,14 +30,20 @@ export class MembersController {
   constructor(private readonly membersService: MembersService) {}
 
   @Get()
-  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @RequireAnyPermissions(
+    PERMISSIONS.USERS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_MANAGE,
+  )
   @ApiOperation({ summary: 'List member accounts (admin)' })
   listMembers() {
     return this.membersService.listMembers();
   }
 
   @Post()
-  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @RequireAnyPermissions(
+    PERMISSIONS.USERS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_MANAGE,
+  )
   @ApiOperation({ summary: 'Create a member account (admin)' })
   createMember(@Body() dto: CreateMemberDto, @Req() req: { user: JwtPayload }) {
     return this.membersService.createMember(dto, req.user.sub);
@@ -65,6 +71,7 @@ export class MembersController {
   @Get(':memberUserId/family')
   @RequireAnyPermissions(
     PERMISSIONS.USERS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_MANAGE,
     PERMISSIONS.ENROLLMENTS_READ_OWN,
   )
   @ApiOperation({ summary: 'List family for a member (admin or own account)' })
@@ -78,6 +85,7 @@ export class MembersController {
   @Post(':memberUserId/family')
   @RequireAnyPermissions(
     PERMISSIONS.USERS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_MANAGE,
     PERMISSIONS.ENROLLMENTS_READ_OWN,
   )
   @ApiOperation({ summary: 'Add a family member under a member' })
@@ -96,6 +104,7 @@ export class MembersController {
   @Patch('family/:linkId')
   @RequireAnyPermissions(
     PERMISSIONS.USERS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_MANAGE,
     PERMISSIONS.ENROLLMENTS_READ_OWN,
   )
   updateFamily(
@@ -109,6 +118,7 @@ export class MembersController {
   @Delete('family/:linkId')
   @RequireAnyPermissions(
     PERMISSIONS.USERS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_MANAGE,
     PERMISSIONS.ENROLLMENTS_READ_OWN,
   )
   removeFamily(

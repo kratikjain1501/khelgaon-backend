@@ -4,18 +4,28 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
-  InternalServerErrorException,
   NotFoundException,
   UnauthorizedException,
   forwardRef,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { and, count, desc, eq, gte, ilike, isNull, lt, lte, or } from 'drizzle-orm';
-import { DatabaseService, type Database } from '../../database/database.service';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+} from 'drizzle-orm';
+import { DatabaseService } from '../../database/database.service';
 import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
 import {
   AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE,
-  USER_INACTIVE_ENROLLMENT_MESSAGE,
   alreadyEnrolledInSportMessage,
   ENROLLMENT_CHECKOUT_TOKEN_TYPE,
   MEMBER_FEE_DISCOUNT_PERCENT,
@@ -33,12 +43,12 @@ import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { generatePublicProfileId } from '../../common/utils/public-profile-id.util';
 import { ID_CARD_ROLE_LABELS } from '../../common/constants/id-card.constants';
 import {
-  bookings,
   enrollment,
   enrollmentActionLog,
   enrollmentPaymentLedger,
   feePeriod,
   fees,
+  memberFamilyLink,
   paymentTransaction,
   role,
   slot,
@@ -65,6 +75,7 @@ import { PaymentsService } from '../payments/payments.service';
 import { UserDetailService } from '../user-detail/user-detail.service';
 import { CalculateEnrollmentFeesDto } from './dto/calculate-enrollment-fees.dto';
 import { CheckEnrollmentEligibilityDto } from './dto/check-enrollment-eligibility.dto';
+import { HouseholdEnrollmentOptionsDto } from './dto/household-enrollment-options.dto';
 import { InitiateEnrollmentVerificationDto } from './dto/initiate-enrollment-verification.dto';
 import { CreateEnrollmentDto } from './dto/create-enrollment.dto';
 import { ListEnrollmentsQueryDto } from './dto/list-enrollments-query.dto';
@@ -97,9 +108,6 @@ export type EnrollmentFeeQuote = {
   adminDiscountAmount: string;
   requiresSubCategory: boolean;
   isRenewal?: boolean;
-  projectedCoverageStart?: string;
-  projectedCoverageEnd?: string;
-  renewalAnchoredToPaymentDate?: boolean;
 };
 
 type EnrollmentCheckoutJwt = {
@@ -148,33 +156,6 @@ export class EnrollmentService {
     return date.toISOString().slice(0, 10);
   }
 
-  private parseDateOnly(dateText: string) {
-    return new Date(`${dateText.trim()}T12:00:00`);
-  }
-
-  /**
-   * Renewal coverage: continuous from day after prior end_date, unless
-   * coach/admin re-activated (anchor next period to payment date).
-   */
-  private resolveRenewalCoverageDates(
-    record: {
-      endDate: string;
-      renewalAnchorPaymentDate: number;
-    },
-    months: number,
-    paymentAt: Date,
-  ) {
-    const anchorToPayment = record.renewalAnchorPaymentDate === 1;
-    const startDate = anchorToPayment
-      ? this.formatDate(paymentAt)
-      : this.formatDate(this.addDays(this.parseDateOnly(record.endDate), 1));
-    const endDate = this.formatDate(
-      this.addMonths(this.parseDateOnly(startDate), months),
-    );
-
-    return { startDate, endDate, anchorToPayment };
-  }
-
   private appendRemarks(
     existingRemarks: string | null | undefined,
     action: string,
@@ -207,7 +188,6 @@ export class EnrollmentService {
     enrollmentFee: enrollment.enrollmentFee,
     totalFee: enrollment.totalFee,
     isActive: enrollment.isActive,
-    renewalAnchorPaymentDate: enrollment.renewalAnchorPaymentDate,
     userId: user.userId,
     aadharNo: user.aadharNo,
     fatherName: user.fatherName,
@@ -273,34 +253,6 @@ export class EnrollmentService {
       .where(and(...conditions));
   }
 
-  private async gatewayTransactionLinkedToEnrollmentOrBooking(
-    transactionId: number,
-    executor: Database = this.databaseService.db,
-  ) {
-    const [enrollmentRow] = await executor
-      .select({ enrollmentId: enrollment.enrollmentId })
-      .from(enrollment)
-      .where(
-        and(
-          eq(enrollment.transactionId, transactionId),
-          eq(enrollment.isDeleted, 0),
-        ),
-      )
-      .limit(1);
-
-    if (enrollmentRow) {
-      return true;
-    }
-
-    const [bookingRow] = await executor
-      .select({ bookingId: bookings.bookingId })
-      .from(bookings)
-      .where(eq(bookings.transactionId, transactionId))
-      .limit(1);
-
-    return Boolean(bookingRow);
-  }
-
   private async createEnrollmentPaymentTransaction(
     userId: number,
     sportsId: number,
@@ -311,65 +263,11 @@ export class EnrollmentService {
       gatewayOrderId?: string;
       gatewayResponse?: unknown;
     },
-    executor: Database = this.databaseService.db,
   ) {
     const status =
       options?.status ?? (Number(totalFee) === 0 ? 'Paid' : 'Pending');
 
-    if (options?.gatewayOrderId) {
-      const [existing] = await executor
-        .select()
-        .from(paymentTransaction)
-        .where(eq(paymentTransaction.gatewayOrderId, options.gatewayOrderId))
-        .limit(1);
-
-      if (existing) {
-        const linked = await this.gatewayTransactionLinkedToEnrollmentOrBooking(
-          existing.transactionId,
-          executor,
-        );
-
-        if (linked) {
-          return existing;
-        }
-
-        const existingMeta = (() => {
-          try {
-            return JSON.parse(existing.response) as Record<string, unknown>;
-          } catch {
-            return {};
-          }
-        })();
-
-        const mergedResponse = JSON.stringify({
-          ...existingMeta,
-          source: 'enrollment',
-          totalFee,
-          gatewayOrderId: options.gatewayOrderId,
-          gateway: options.gatewayResponse ?? existingMeta.gateway,
-          recoveredOrphanAt: now.toISOString(),
-        });
-
-        const [updated] = await executor
-          .update(paymentTransaction)
-          .set({
-            userId,
-            sportsId,
-            status,
-            amount: totalFee,
-            response: mergedResponse,
-            modifiedOn: now,
-          })
-          .where(eq(paymentTransaction.transactionId, existing.transactionId))
-          .returning();
-
-        if (updated) {
-          return updated;
-        }
-      }
-    }
-
-    const [createdTransaction] = await executor
+    const [createdTransaction] = await this.databaseService.db
       .insert(paymentTransaction)
       .values({
         transDate: now,
@@ -478,32 +376,183 @@ export class EnrollmentService {
     };
   }
 
-  private async isMemberMobile(mobileNo: string) {
-    const roles =
-      await this.authorizationService.resolveRolesForMobile(mobileNo);
-
-    if (roles.some((role) => role.roleName === MEMBER_ROLE)) {
-      return true;
-    }
-
+  /** Users on this mobile who hold the Member role or a member-level fee concession. */
+  private async findMemberUserIdsForMobile(mobileNo: string) {
     const linkedUsers =
       await this.authorizationService.findLinkedUsersByMobile(mobileNo);
 
-    for (const linkedUser of linkedUsers) {
-      const [record] = await this.databaseService.db
-        .select({ feeConcession: user.feeConcession })
+    if (linkedUsers.length === 0) {
+      return [];
+    }
+
+    const linkedUserIds = linkedUsers.map((linkedUser) => linkedUser.userId);
+
+    const [memberRoleRows, concessionRows] = await Promise.all([
+      this.databaseService.db
+        .select({ userId: userRole.userId })
+        .from(userRole)
+        .innerJoin(role, eq(userRole.roleId, role.roleId))
+        .where(
+          and(
+            inArray(userRole.userId, linkedUserIds),
+            eq(userRole.isDeleted, 0),
+            eq(userRole.isActive, 1),
+            eq(role.roleName, MEMBER_ROLE),
+          ),
+        ),
+      this.databaseService.db
+        .select({ userId: user.userId })
         .from(user)
         .where(
-          and(eq(user.userId, linkedUser.userId), eq(user.isDeleted, 0)),
-        )
-        .limit(1);
+          and(
+            inArray(user.userId, linkedUserIds),
+            eq(user.isDeleted, 0),
+            gte(user.feeConcession, MEMBER_FEE_DISCOUNT_PERCENT),
+          ),
+        ),
+    ]);
 
-      if ((record?.feeConcession ?? 0) >= MEMBER_FEE_DISCOUNT_PERCENT) {
-        return true;
+    return [
+      ...new Set([
+        ...memberRoleRows.map((row) => row.userId),
+        ...concessionRows.map((row) => row.userId),
+      ]),
+    ];
+  }
+
+  /** The member(s) on this mobile plus their linked family — the people eligible for the member discount. */
+  private async findHouseholdOptionsForMobile(mobileNo: string) {
+    const memberUserIds = await this.findMemberUserIdsForMobile(mobileNo);
+
+    if (memberUserIds.length === 0) {
+      return [];
+    }
+
+    const familyLinks = await this.databaseService.db
+      .select({
+        familyUserId: memberFamilyLink.familyUserId,
+        relationshipLabel: memberFamilyLink.relationshipLabel,
+      })
+      .from(memberFamilyLink)
+      .where(
+        and(
+          inArray(memberFamilyLink.memberUserId, memberUserIds),
+          eq(memberFamilyLink.isDeleted, 0),
+          eq(memberFamilyLink.isActive, 1),
+        ),
+      );
+
+    const relationshipByUserId = new Map<number, string>();
+
+    for (const memberUserId of memberUserIds) {
+      relationshipByUserId.set(memberUserId, 'Self');
+    }
+
+    for (const link of familyLinks) {
+      if (!relationshipByUserId.has(link.familyUserId)) {
+        relationshipByUserId.set(
+          link.familyUserId,
+          link.relationshipLabel?.trim() || 'Family member',
+        );
       }
     }
 
-    return false;
+    const rows = await this.databaseService.db
+      .select({
+        userId: user.userId,
+        name: user.name,
+        fatherName: user.fatherName,
+        aadharNo: user.aadharNo,
+        mobileNo: user.mobileNo,
+        detailFatherName: userDetail.fatherName,
+        address: userDetail.correspondenceAddress,
+        permanentAddress: userDetail.permanentAddress,
+        bloodGroup: userDetail.bloodGroup,
+        pincode: userDetail.pincode,
+        dateOfBirth: userDetail.dateOfBirth,
+        emergencyNumber: userDetail.emergencyNumber,
+      })
+      .from(user)
+      .leftJoin(userDetail, eq(userDetail.userId, user.userId))
+      .where(
+        and(
+          inArray(user.userId, [...relationshipByUserId.keys()]),
+          eq(user.isDeleted, 0),
+          eq(user.isActive, 1),
+        ),
+      );
+
+    return rows
+      .map((row) => {
+        const relationship =
+          relationshipByUserId.get(row.userId) ?? 'Family member';
+
+        return {
+          userId: row.userId,
+          name: row.name,
+          aadharNo: row.aadharNo,
+          relationship,
+          isSelf: memberUserIds.includes(row.userId),
+          canEnrollOnThisMobile: row.mobileNo === mobileNo,
+          fatherName: row.detailFatherName?.trim() || row.fatherName,
+          address: row.address?.trim() || row.permanentAddress?.trim() || null,
+          bloodGroup: row.bloodGroup ?? null,
+          pincode: row.pincode ?? null,
+          dateOfBirth: row.dateOfBirth ?? null,
+          emergencyNumber: row.emergencyNumber ?? null,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+  }
+
+  async getHouseholdEnrollmentOptions(
+    dto: HouseholdEnrollmentOptionsDto,
+    actingUser?: JwtPayload,
+  ) {
+    const verification = await this.otpService.validateVerificationToken(
+      dto.verificationToken,
+      'enrollment',
+    );
+    const sessionMobileNo = this.resolveSessionMobileConstraint(actingUser);
+
+    if (sessionMobileNo && verification.mobileNo !== sessionMobileNo) {
+      throw new BadRequestException(
+        'Enrollment mobile number must match your logged-in mobile number',
+      );
+    }
+
+    return this.findHouseholdOptionsForMobile(verification.mobileNo);
+  }
+
+  /**
+   * Member discount applies only to a person picked from the member's household
+   * list (new enrollments) or, for renewals, to a student who belongs to it.
+   */
+  private async resolveMemberDiscountPercent(input: {
+    mobileNo: string;
+    aadharNo?: string;
+    selectedFamilyUserId?: number;
+    isRenewal?: boolean;
+  }) {
+    if (!input.isRenewal && !input.selectedFamilyUserId) {
+      return 0;
+    }
+
+    const options = await this.findHouseholdOptionsForMobile(input.mobileNo);
+
+    const eligible = input.isRenewal
+      ? options.some((option) => option.aadharNo === input.aadharNo)
+      : options.some(
+          (option) =>
+            option.userId === input.selectedFamilyUserId &&
+            option.canEnrollOnThisMobile &&
+            (!input.aadharNo || option.aadharNo === input.aadharNo),
+        );
+
+    return eligible ? MEMBER_FEE_DISCOUNT_PERCENT : 0;
   }
 
   private applyPercentDiscount(amount: string, discountPercent: number) {
@@ -917,11 +966,33 @@ export class EnrollmentService {
       return null;
     }
 
-    if (existingUser.isActive !== 1) {
-      throw new BadRequestException(USER_INACTIVE_ENROLLMENT_MESSAGE);
+    if (existingUser.mobileNo === mobileNo) {
+      return existingUser;
     }
 
-    if (existingUser.mobileNo !== mobileNo) {
+    const linkedUsers =
+      await this.authorizationService.findLinkedUsersByMobile(mobileNo);
+    let isLinked = linkedUsers.some(
+      (linkedUser) => linkedUser.userId === existingUser.userId,
+    );
+
+    if (!isLinked) {
+      const [enrollmentLink] = await this.databaseService.db
+        .select({ enrollmentId: enrollment.enrollmentId })
+        .from(enrollment)
+        .where(
+          and(
+            eq(enrollment.userId, existingUser.userId),
+            eq(enrollment.mobileNo, mobileNo),
+            eq(enrollment.isDeleted, 0),
+          ),
+        )
+        .limit(1);
+
+      isLinked = Boolean(enrollmentLink);
+    }
+
+    if (!isLinked) {
       throw new ConflictException(AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE);
     }
 
@@ -1028,18 +1099,23 @@ export class EnrollmentService {
 
     if (!isSuperAdminActor) {
       if (skipRegistrationFee && actingUser?.mobileNo) {
-        if (await this.isMemberMobile(actingUser.mobileNo)) {
-          memberDiscountPercent = MEMBER_FEE_DISCOUNT_PERCENT;
-        }
+        memberDiscountPercent = await this.resolveMemberDiscountPercent({
+          mobileNo: actingUser.mobileNo,
+          aadharNo: dto.aadharNo,
+          isRenewal: true,
+        });
       } else if (dto.verificationToken) {
         const verification = await this.otpService.validateVerificationToken(
           dto.verificationToken,
           'enrollment',
         );
 
-        if (await this.isMemberMobile(verification.mobileNo)) {
-          memberDiscountPercent = MEMBER_FEE_DISCOUNT_PERCENT;
-        }
+        memberDiscountPercent = await this.resolveMemberDiscountPercent({
+          mobileNo: verification.mobileNo,
+          aadharNo: dto.aadharNo,
+          selectedFamilyUserId: dto.selectedFamilyUserId,
+          isRenewal: skipRegistrationFee,
+        });
       }
     }
 
@@ -1049,27 +1125,11 @@ export class EnrollmentService {
       { skipRegistrationFee },
     );
 
-    const feeQuote: EnrollmentFeeQuote = {
+    return {
       ...quote,
       adminDiscountAllowed: isSuperAdminActor,
       isRenewal: skipRegistrationFee,
     };
-
-    if (skipRegistrationFee && dto.renewEnrollmentId != null) {
-      const renewalRecord = await this.findOne(dto.renewEnrollmentId);
-      const { startDate, endDate, anchorToPayment } =
-        this.resolveRenewalCoverageDates(
-          renewalRecord,
-          quote.months,
-          new Date(),
-        );
-
-      feeQuote.projectedCoverageStart = startDate;
-      feeQuote.projectedCoverageEnd = endDate;
-      feeQuote.renewalAnchoredToPaymentDate = anchorToPayment;
-    }
-
-    return feeQuote;
   }
 
   private async shouldSkipRegistrationFeeForRenewal(
@@ -1198,9 +1258,12 @@ export class EnrollmentService {
       },
       isSuperAdminActor
         ? 0
-        : (await this.isMemberMobile(dto.mobileNo))
-          ? MEMBER_FEE_DISCOUNT_PERCENT
-          : 0,
+        : await this.resolveMemberDiscountPercent({
+            mobileNo: dto.mobileNo,
+            aadharNo: dto.aadharNo,
+            selectedFamilyUserId: dto.selectedFamilyUserId,
+            isRenewal,
+          }),
       { skipRegistrationFee: isRenewal },
     );
 
@@ -1259,6 +1322,46 @@ export class EnrollmentService {
     };
   }
 
+  /** Fills only the profile fields that are still empty; existing details are never overwritten. */
+  private async completeMissingProfileDetails(
+    existingUser: typeof user.$inferSelect,
+    dto: PublicCreateEnrollmentDto,
+  ) {
+    const detail = await this.userDetailService.findByUserId(existingUser.userId);
+    const fatherName =
+      detail?.fatherName?.trim() && detail.fatherName.trim() !== '—'
+        ? detail.fatherName
+        : dto.fatherName;
+
+    const isComplete =
+      detail &&
+      fatherName === detail.fatherName &&
+      detail.correspondenceAddress?.trim() &&
+      detail.bloodGroup &&
+      detail.pincode &&
+      detail.dateOfBirth &&
+      detail.emergencyNumber;
+
+    if (isComplete) {
+      return;
+    }
+
+    await this.userDetailService.upsertForUser({
+      userId: existingUser.userId,
+      name: detail?.name ?? existingUser.name,
+      fatherName,
+      correspondenceAddress: detail?.correspondenceAddress?.trim()
+        ? detail.correspondenceAddress
+        : dto.address,
+      permanentAddress: detail?.permanentAddress ?? null,
+      bloodGroup: detail?.bloodGroup || dto.bloodGroup,
+      pincode: detail?.pincode || dto.pincode,
+      dateOfBirth: detail?.dateOfBirth || dto.dateOfBirth,
+      emergencyNumber: detail?.emergencyNumber || dto.emergencyNumber,
+      occupation: detail?.occupation ?? null,
+    });
+  }
+
   private async persistPublicEnrollment(
     dto: PublicCreateEnrollmentDto,
     context: PublicEnrollmentPersistContext,
@@ -1283,10 +1386,10 @@ export class EnrollmentService {
     const startDate = this.formatDate(now);
     const endDate = this.formatDate(this.addMonths(now, feeQuote.months));
 
-    let enrolledUser: typeof user.$inferSelect | null = existingUser;
+    let enrolledUser = existingUser;
 
     if (!enrolledUser) {
-      const [createdUser] = await this.databaseService.db
+      [enrolledUser] = await this.databaseService.db
         .insert(user)
         .values({
           aadharNo: dto.aadharNo,
@@ -1301,14 +1404,6 @@ export class EnrollmentService {
         })
         .returning();
 
-      if (!createdUser) {
-        throw new InternalServerErrorException(
-          'Unable to create user for enrollment',
-        );
-      }
-
-      enrolledUser = createdUser;
-
       await this.userDetailService.upsertForUser({
         userId: enrolledUser.userId,
         name: dto.name,
@@ -1321,117 +1416,103 @@ export class EnrollmentService {
         emergencyNumber: dto.emergencyNumber,
         occupation: null,
       });
+    } else {
+      await this.completeMissingProfileDetails(enrolledUser, dto);
     }
 
-    if (enrolledUser == null) {
-      throw new InternalServerErrorException(
-        'Unable to resolve user for enrollment',
-      );
-    }
-
-    const resolvedUser = enrolledUser;
     const studentRoleId = await this.getStudentRoleId();
 
-    await this.ensureStudentUserRole(resolvedUser.userId, studentRoleId, now);
+    await this.ensureStudentUserRole(enrolledUser.userId, studentRoleId, now);
 
-    return this.databaseService.db.transaction(async (tx) => {
-      const paymentTransactionRecord =
-        await this.createEnrollmentPaymentTransaction(
-          resolvedUser.userId,
-          feeQuote.sportsId,
-          feeQuote.totalFee,
-          now,
-          paymentCompletion
-            ? {
-                status: 'Paid',
-                gatewayOrderId: paymentCompletion.gatewayOrderId,
-                gatewayResponse: paymentCompletion.gatewayResponse,
-              }
-            : undefined,
-          tx,
-        );
+    const paymentTransactionRecord = await this.createEnrollmentPaymentTransaction(
+      enrolledUser.userId,
+      feeQuote.sportsId,
+      feeQuote.totalFee,
+      now,
+      paymentCompletion
+        ? {
+            status: 'Paid',
+            gatewayOrderId: paymentCompletion.gatewayOrderId,
+            gatewayResponse: paymentCompletion.gatewayResponse,
+          }
+        : undefined,
+    );
 
-      let activeUser = resolvedUser;
-
-      if (activeUser.roleId == null) {
-        await tx
-          .update(user)
-          .set({
-            roleId: studentRoleId,
-            modifiedOn: now,
-          })
-          .where(eq(user.userId, activeUser.userId));
-
-        activeUser = { ...activeUser, roleId: studentRoleId };
-      }
-
-      const [createdEnrollment] = await tx
-        .insert(enrollment)
-        .values({
-          userId: activeUser.userId,
-          mobileNo: dto.mobileNo,
-          studentName: existingUser?.name ?? dto.name,
-          slotId: resolvedSlotId,
-          periodId: feeQuote.periodId,
-          sportsId: feeQuote.sportsId,
-          categoryId: feeQuote.categoryId ?? null,
-          transactionId: paymentTransactionRecord.transactionId,
-          transactionStatus: paymentTransactionRecord.status,
-          remarks:
-            isSuperAdminActor && feeQuote.adminDiscountApplied
-              ? `Super Admin discount: Rs ${feeQuote.adminDiscountAmount}`
-              : null,
-          registrationFee: feeQuote.registrationFee,
-          enrollmentFee: feeQuote.enrollmentFee,
-          totalFee: feeQuote.totalFee,
-          registrationDate: startDate,
-          startDate,
-          endDate,
-          isActive: 1,
-          createdOn: now,
+    if (enrolledUser.roleId == null) {
+      await this.databaseService.db
+        .update(user)
+        .set({
+          roleId: studentRoleId,
           modifiedOn: now,
         })
-        .returning();
+        .where(eq(user.userId, enrolledUser.userId));
 
-      if (paymentTransactionRecord.status === 'Paid') {
-        await this.recordEnrollmentPaymentLedger(
-          {
-            enrollmentId: createdEnrollment.enrollmentId,
-            transactionId: paymentTransactionRecord.transactionId,
-            amount: feeQuote.totalFee,
-            paidAt: now,
-            coverageStart: startDate,
-            coverageEnd: endDate,
-          },
-          tx,
-        );
-      }
-
-      return {
-        enrollment: createdEnrollment,
-        feeQuote,
-        userId: activeUser.userId,
+      enrolledUser = {
+        ...enrolledUser,
         roleId: studentRoleId,
-        sportsId: feeQuote.sportsId,
-        transactionId: paymentTransactionRecord.transactionId,
       };
-    });
+    }
+
+    const [createdEnrollment] = await this.databaseService.db
+      .insert(enrollment)
+      .values({
+        userId: enrolledUser.userId,
+        mobileNo: dto.mobileNo,
+        studentName: existingUser?.name ?? dto.name,
+        slotId: resolvedSlotId,
+        periodId: feeQuote.periodId,
+        sportsId: feeQuote.sportsId,
+        categoryId: feeQuote.categoryId ?? null,
+        transactionId: paymentTransactionRecord.transactionId,
+        transactionStatus: paymentTransactionRecord.status,
+        remarks:
+          isSuperAdminActor && feeQuote.adminDiscountApplied
+            ? `Super Admin discount: Rs ${feeQuote.adminDiscountAmount}`
+            : null,
+        registrationFee: feeQuote.registrationFee,
+        enrollmentFee: feeQuote.enrollmentFee,
+        totalFee: feeQuote.totalFee,
+        registrationDate: startDate,
+        startDate,
+        endDate,
+        isActive: 1,
+        createdOn: now,
+        modifiedOn: now,
+      })
+      .returning();
+
+    if (paymentTransactionRecord.status === 'Paid') {
+      await this.recordEnrollmentPaymentLedger({
+        enrollmentId: createdEnrollment.enrollmentId,
+        transactionId: paymentTransactionRecord.transactionId,
+        amount: feeQuote.totalFee,
+        paidAt: now,
+        coverageStart: startDate,
+        coverageEnd: endDate,
+      });
+    }
+
+    return {
+      enrollment: createdEnrollment,
+      feeQuote,
+      userId: enrolledUser.userId,
+      roleId: studentRoleId,
+      sportsId: feeQuote.sportsId,
+      transactionId: paymentTransactionRecord.transactionId,
+    };
   }
 
-  private async recordEnrollmentPaymentLedger(
-    input: {
-      enrollmentId: number;
-      transactionId: number | null;
-      amount: string;
-      paidAt: Date;
-      coverageStart: string;
-      coverageEnd: string;
-    },
-    executor: Database = this.databaseService.db,
-  ) {
+  private async recordEnrollmentPaymentLedger(input: {
+    enrollmentId: number;
+    transactionId: number | null;
+    amount: string;
+    paidAt: Date;
+    coverageStart: string;
+    coverageEnd: string;
+  }) {
     const now = new Date();
 
-    await executor.insert(enrollmentPaymentLedger).values({
+    await this.databaseService.db.insert(enrollmentPaymentLedger).values({
       enrollmentId: input.enrollmentId,
       transactionId: input.transactionId,
       amount: input.amount,
@@ -1457,89 +1538,77 @@ export class EnrollmentService {
     const record = await this.findOne(enrollmentId);
     const { feeQuote, resolvedSlotId } = context;
     const now = new Date();
-    const { startDate, endDate, anchorToPayment } =
-      this.resolveRenewalCoverageDates(record, feeQuote.months, now);
+    const startDate = this.formatDate(now);
+    const endDate = this.formatDate(this.addMonths(now, feeQuote.months));
 
-    return this.databaseService.db.transaction(async (tx) => {
-      const paymentTransactionRecord =
-        await this.createEnrollmentPaymentTransaction(
-          record.userId,
-          feeQuote.sportsId,
-          feeQuote.totalFee,
-          now,
-          paymentCompletion
-            ? {
-                status: 'Paid',
-                gatewayOrderId: paymentCompletion.gatewayOrderId,
-                gatewayResponse: paymentCompletion.gatewayResponse,
-              }
-            : undefined,
-          tx,
-        );
+    const paymentTransactionRecord = await this.createEnrollmentPaymentTransaction(
+      record.userId,
+      feeQuote.sportsId,
+      feeQuote.totalFee,
+      now,
+      paymentCompletion
+        ? {
+            status: 'Paid',
+            gatewayOrderId: paymentCompletion.gatewayOrderId,
+            gatewayResponse: paymentCompletion.gatewayResponse,
+          }
+        : undefined,
+    );
 
-      await tx
-        .update(enrollment)
-        .set({
-          periodId: feeQuote.periodId,
-          slotId: resolvedSlotId,
-          categoryId: feeQuote.categoryId ?? null,
-          transactionId: paymentTransactionRecord.transactionId,
-          transactionStatus: paymentTransactionRecord.status,
-          registrationFee: feeQuote.registrationFee,
-          enrollmentFee: feeQuote.enrollmentFee,
-          totalFee: feeQuote.totalFee,
-          registrationDate: startDate,
-          startDate,
-          endDate,
-          isActive: 1,
-          renewalAnchorPaymentDate: 0,
-          remarks: this.appendRemarks(
-            record.remarks,
-            `Renewed (${feeQuote.periodName})${
-              anchorToPayment
-                ? ' — start on payment date'
-                : ' — continuous from prior end'
-            }`,
-            null,
-          ),
-          modifiedOn: now,
-        })
-        .where(eq(enrollment.enrollmentId, enrollmentId));
-
-      const [updatedEnrollment] = await tx
-        .select()
-        .from(enrollment)
-        .where(eq(enrollment.enrollmentId, enrollmentId))
-        .limit(1);
-
-      if (!updatedEnrollment) {
-        throw new NotFoundException('Enrollment not found after renewal');
-      }
-
-      if (paymentTransactionRecord.status === 'Paid') {
-        await this.recordEnrollmentPaymentLedger(
-          {
-            enrollmentId,
-            transactionId: paymentTransactionRecord.transactionId,
-            amount: feeQuote.totalFee,
-            paidAt: now,
-            coverageStart: startDate,
-            coverageEnd: endDate,
-          },
-          tx,
-        );
-      }
-
-      return {
-        enrollment: updatedEnrollment,
-        feeQuote,
-        userId: record.userId,
-        roleId: null,
-        sportsId: feeQuote.sportsId,
+    await this.databaseService.db
+      .update(enrollment)
+      .set({
+        periodId: feeQuote.periodId,
+        slotId: resolvedSlotId,
+        categoryId: feeQuote.categoryId ?? null,
         transactionId: paymentTransactionRecord.transactionId,
-        renewed: true as const,
-      };
-    });
+        transactionStatus: paymentTransactionRecord.status,
+        registrationFee: feeQuote.registrationFee,
+        enrollmentFee: feeQuote.enrollmentFee,
+        totalFee: feeQuote.totalFee,
+        registrationDate: startDate,
+        startDate,
+        endDate,
+        isActive: 1,
+        remarks: this.appendRemarks(
+          record.remarks,
+          `Renewed (${feeQuote.periodName})`,
+          null,
+        ),
+        modifiedOn: now,
+      })
+      .where(eq(enrollment.enrollmentId, enrollmentId));
+
+    const [updatedEnrollment] = await this.databaseService.db
+      .select()
+      .from(enrollment)
+      .where(eq(enrollment.enrollmentId, enrollmentId))
+      .limit(1);
+
+    if (!updatedEnrollment) {
+      throw new NotFoundException('Enrollment not found after renewal');
+    }
+
+    if (paymentTransactionRecord.status === 'Paid') {
+      await this.recordEnrollmentPaymentLedger({
+        enrollmentId,
+        transactionId: paymentTransactionRecord.transactionId,
+        amount: feeQuote.totalFee,
+        paidAt: now,
+        coverageStart: startDate,
+        coverageEnd: endDate,
+      });
+    }
+
+    return {
+      enrollment: updatedEnrollment,
+      feeQuote,
+      userId: record.userId,
+      roleId: null,
+      sportsId: feeQuote.sportsId,
+      transactionId: paymentTransactionRecord.transactionId,
+      renewed: true as const,
+    };
   }
 
   private async findEnrollmentFulfillmentByGatewayOrder(gatewayOrderId: string) {
@@ -1669,7 +1738,7 @@ export class EnrollmentService {
     return {
       verificationToken: 'renewal-session',
       aadharNo: row.aadharNo,
-      mobileNo: row.mobileNo,
+      mobileNo: sessionMobile,
       name: row.studentName,
       fatherName: row.detailFatherName ?? row.fatherName,
       address,
@@ -1831,6 +1900,11 @@ export class EnrollmentService {
         raw.renewEnrollmentId === null || raw.renewEnrollmentId === undefined
           ? undefined
           : Number(raw.renewEnrollmentId),
+      selectedFamilyUserId:
+        raw.selectedFamilyUserId === null ||
+        raw.selectedFamilyUserId === undefined
+          ? undefined
+          : Number(raw.selectedFamilyUserId),
     };
   }
 
@@ -2039,10 +2113,6 @@ export class EnrollmentService {
   async create(dto: CreateEnrollmentDto) {
     const enrolledUser = await this.userService.findOne(dto.userId);
 
-    if (enrolledUser.isActive !== 1) {
-      throw new BadRequestException(USER_INACTIVE_ENROLLMENT_MESSAGE);
-    }
-
     const now = new Date();
 
     const [created] = await this.databaseService.db
@@ -2144,7 +2214,6 @@ export class EnrollmentService {
     enrollmentFee?: string | null;
     totalFee?: string | null;
     isActive: number;
-    renewalAnchorPaymentDate?: number;
     userId: number;
     aadharNo: string;
     fatherName: string;
@@ -2178,8 +2247,6 @@ export class EnrollmentService {
       paymentExpiryDate: record.endDate,
       paymentDueStatus: this.resolvePaymentDueStatus(record),
       isActive: record.isActive,
-      renewalAnchoredToPaymentDate:
-        (record.renewalAnchorPaymentDate ?? 0) === 1,
     };
   }
 
@@ -2416,11 +2483,7 @@ export class EnrollmentService {
       .update(enrollment)
       .set({
         isActive: 0,
-        remarks: this.appendRemarks(
-          record.remarks,
-          'Deactivated (this sport enrollment only)',
-          dto.reason,
-        ),
+        remarks: this.appendRemarks(record.remarks, 'Deactivated', dto.reason),
         modifiedBy: modifiedBy ?? null,
         modifiedOn: new Date(),
       })
@@ -2454,23 +2517,12 @@ export class EnrollmentService {
       throw new BadRequestException('Enrollment is already active');
     }
 
-    const now = new Date();
-    const today = this.formatDate(now);
-
     await this.databaseService.db
       .update(enrollment)
       .set({
         isActive: 1,
-        startDate: today,
-        endDate: today,
-        renewalAnchorPaymentDate: 1,
-        remarks: this.appendRemarks(
-          record.remarks,
-          `Activated — new start ${today}; next paid period from payment date (this sport only)`,
-          dto.reason,
-        ),
         modifiedBy: modifiedBy ?? null,
-        modifiedOn: now,
+        modifiedOn: new Date(),
       })
       .where(eq(enrollment.enrollmentId, id));
 
@@ -2480,7 +2532,7 @@ export class EnrollmentService {
       reason: dto.reason,
       performedBy: modifiedBy,
       previousEndDate: record.endDate,
-      newEndDate: today,
+      newEndDate: record.endDate,
       previousIsActive: record.isActive,
       newIsActive: 1,
     });

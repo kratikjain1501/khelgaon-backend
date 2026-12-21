@@ -11,7 +11,13 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { VALIDATION } from '../../../../common/constants/validation.constants';
+import {
+  AADHAR_NO_MESSAGE,
+  AADHAR_NO_PATTERN,
+  MOBILE_NO_MESSAGE,
+  MOBILE_NO_PATTERN,
+  VALIDATION,
+} from '../../../../common/constants/validation.constants';
 import { TrimString } from '../../../../common/decorators/trim-string.decorator';
 
 export class PublicCreateBookingDto {
@@ -24,13 +30,13 @@ export class PublicCreateBookingDto {
   @ApiProperty({ example: '897610770215' })
   @TrimString()
   @IsString()
-  @Matches(/^\d{12}$/, { message: 'aadharNo must be a 12-digit number' })
+  @Matches(AADHAR_NO_PATTERN, { message: AADHAR_NO_MESSAGE })
   aadharNo: string;
 
   @ApiProperty({ example: '8302207268' })
   @TrimString()
   @IsString()
-  @Matches(/^\d{10}$/, { message: 'mobileNo must be a 10-digit number' })
+  @Matches(MOBILE_NO_PATTERN, { message: MOBILE_NO_MESSAGE })
   mobileNo: string;
 
   @ApiProperty({ example: 'Rahul Sharma' })

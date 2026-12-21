@@ -1,6 +1,17 @@
 import { AuditCreateFieldsDto } from '../../../common/dto/audit-fields.dto';
 import { ApiProperty } from '@nestjs/swagger';
-import { IsDateString, IsInt, IsNotEmpty, IsString, Min } from 'class-validator';
+import {
+  IsDateString,
+  IsInt,
+  IsNotEmpty,
+  IsString,
+  Matches,
+  Min,
+} from 'class-validator';
+import {
+  MOBILE_NO_MESSAGE,
+  MOBILE_NO_PATTERN,
+} from '../../../common/constants/validation.constants';
 
 export class CreateEnrollmentDto extends AuditCreateFieldsDto {
   @ApiProperty({ example: 1 })
@@ -11,6 +22,7 @@ export class CreateEnrollmentDto extends AuditCreateFieldsDto {
   @ApiProperty({ example: '9876543210' })
   @IsString()
   @IsNotEmpty()
+  @Matches(MOBILE_NO_PATTERN, { message: MOBILE_NO_MESSAGE })
   mobileNo: string;
 
   @ApiProperty({ example: '2026-05-30' })
