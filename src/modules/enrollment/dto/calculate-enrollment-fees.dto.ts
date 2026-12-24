@@ -71,4 +71,15 @@ export class CalculateEnrollmentFeesDto {
   @IsInt()
   @Min(VALIDATION.POSITIVE_ID.MIN)
   selectedFamilyUserId?: number;
+
+  @ApiPropertyOptional({
+    example: 5,
+    description:
+      'Family member row id from the household list; member discount applies when selected',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(VALIDATION.POSITIVE_ID.MIN)
+  selectedFamilyMemberId?: number;
 }

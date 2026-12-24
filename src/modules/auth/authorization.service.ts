@@ -89,6 +89,20 @@ export class AuthorizationService {
     return [...roleMap.values()];
   }
 
+  async findUsersByMobileIncludingInactive(mobileNo: string) {
+    return this.databaseService.db
+      .select({
+        userId: user.userId,
+        username: user.username,
+        name: user.name,
+        mobileNo: user.mobileNo,
+        isActive: user.isActive,
+      })
+      .from(user)
+      .where(and(eq(user.mobileNo, mobileNo), eq(user.isDeleted, 0)))
+      .orderBy(user.userId);
+  }
+
   async findLinkedUsersByMobile(mobileNo: string) {
     const usersByProfileMobile = await this.databaseService.db
       .select({

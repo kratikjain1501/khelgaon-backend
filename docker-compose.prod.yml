@@ -2,5 +2,6 @@
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 services:
   postgres:
-    ports:
+    # !override replaces the base ports list; without it Compose appends and 5432 is bound twice.
+    ports: !override
       - '127.0.0.1:5432:5432'

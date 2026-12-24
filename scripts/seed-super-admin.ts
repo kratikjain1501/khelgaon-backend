@@ -4,6 +4,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import {
+  COACH_ROLE,
   EXTERNAL_USER_ROLE,
   MEMBER_FAMILY_MEMBER_ROLE,
   MEMBER_ROLE,
@@ -104,6 +105,7 @@ async function seedSuperAdmin() {
     const now = new Date();
 
     const adminRole = await ensureRole(db, SUPER_ADMIN_ROLE, now);
+    await ensureRole(db, COACH_ROLE, now);
     await ensureRole(db, STUDENT_ROLE, now);
     await ensureRole(db, MEMBER_ROLE, now);
     await ensureRole(db, MEMBER_FAMILY_MEMBER_ROLE, now);

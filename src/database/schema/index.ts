@@ -8,6 +8,7 @@ export * from './user.schema';
 export * from './user-detail.schema';
 export * from './user-role.schema';
 export * from './member-family-link.schema';
+export * from './family-member.schema';
 export * from './otp-session.schema';
 export * from './payment-transaction.schema';
 export * from './payment-checkout.schema';

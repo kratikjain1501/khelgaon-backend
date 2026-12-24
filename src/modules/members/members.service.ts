@@ -6,9 +6,7 @@ import {
 } from '@nestjs/common';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
-  MEMBER_FAMILY_MEMBER_ROLE,
   MEMBER_ROLE,
-  STUDENT_ROLE,
   SUPER_ADMIN_ROLE,
 } from '../../common/constants/role.constants';
 import { hasPermission, PERMISSIONS } from '../../common/constants/permissions.constants';
@@ -16,12 +14,12 @@ import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { generatePublicProfileId } from '../../common/utils/public-profile-id.util';
 import { DatabaseService } from '../../database/database.service';
 import {
-  memberFamilyLink,
+  familyMember,
   role,
   user,
-  userDetail,
   userRole,
 } from '../../database/schema';
+import { hashUatTestLoginPassword, isUatTestLoginEnabled } from '../../common/utils/uat-test-login.util';
 import { AuthorizationService } from '../auth/authorization.service';
 import { UserDetailService } from '../user-detail/user-detail.service';
 import { CreateFamilyMemberDto } from './dto/create-family-member.dto';
@@ -41,6 +39,13 @@ export class MembersService {
       actingUser?.roles?.some((r) => r.roleName === SUPER_ADMIN_ROLE) ||
       hasPermission(actingUser?.permissions, PERMISSIONS.USERS_MANAGE) ||
       hasPermission(actingUser?.permissions, PERMISSIONS.ENROLLMENTS_MANAGE)
+    );
+  }
+
+  private isSuperAdminActor(actingUser?: JwtPayload) {
+    return (
+      actingUser?.roles?.some((role) => role.roleName === SUPER_ADMIN_ROLE) ??
+      false
     );
   }
 
@@ -249,7 +254,27 @@ export class MembersService {
       photoUrl: dto.photoUrl ?? null,
     });
 
+    await this.applyUatTestLoginPassword(created.userId, dto.mobileNo);
+
     return this.getMemberSummary(created.userId);
+  }
+
+  private async applyUatTestLoginPassword(userId: number, mobileNo: string) {
+    if (!isUatTestLoginEnabled()) {
+      return;
+    }
+
+    const passwordHash = await hashUatTestLoginPassword();
+    const now = new Date();
+
+    await this.databaseService.db
+      .update(user)
+      .set({
+        passwordHash,
+        username: mobileNo.trim(),
+        modifiedOn: now,
+      })
+      .where(eq(user.userId, userId));
   }
 
   async listMyFamily(actingUser: JwtPayload) {
@@ -259,12 +284,18 @@ export class MembersService {
   }
 
   async createMyFamilyMember(
-    dto: CreateFamilyMemberDto,
+    _dto: CreateFamilyMemberDto,
     actingUser: JwtPayload,
   ) {
-    const memberUserId = await this.resolveHouseholdMemberUserId(actingUser);
+    if (!this.isSuperAdminActor(actingUser)) {
+      throw new ForbiddenException(
+        'Only Super Admin can add family members. Members can view their household list only.',
+      );
+    }
 
-    return this.createFamilyMember(memberUserId, dto, actingUser);
+    throw new BadRequestException(
+      'Use Members & Family admin to add family under a member account.',
+    );
   }
 
   async listFamilyMembers(
@@ -278,52 +309,37 @@ export class MembersService {
     await this.assertMemberExists(memberUserId);
 
     const rows = await this.databaseService.db
-      .select({
-        linkId: memberFamilyLink.linkId,
-        relationshipLabel: memberFamilyLink.relationshipLabel,
-        familyUserId: user.userId,
-        publicProfileId: user.publicProfileId,
-        name: user.name,
-        fatherName: user.fatherName,
-        aadharNo: user.aadharNo,
-        mobileNo: user.mobileNo,
-        isActive: user.isActive,
-        photoUrl: userDetail.photoUrl,
-      })
-      .from(memberFamilyLink)
-      .innerJoin(user, eq(memberFamilyLink.familyUserId, user.userId))
-      .leftJoin(userDetail, eq(userDetail.userId, user.userId))
+      .select()
+      .from(familyMember)
       .where(
         and(
-          eq(memberFamilyLink.memberUserId, memberUserId),
-          eq(memberFamilyLink.isDeleted, 0),
-          eq(user.isDeleted, 0),
+          eq(familyMember.memberUserId, memberUserId),
+          eq(familyMember.isDeleted, 0),
         ),
       )
-      .orderBy(desc(memberFamilyLink.linkId));
+      .orderBy(desc(familyMember.familyMemberId));
 
-    const withRoles = [];
-
-    for (const row of rows) {
-      const roles = await this.databaseService.db
-        .select({ roleName: role.roleName })
-        .from(userRole)
-        .innerJoin(role, eq(userRole.roleId, role.roleId))
-        .where(
-          and(
-            eq(userRole.userId, row.familyUserId),
-            eq(userRole.isDeleted, 0),
-            eq(userRole.isActive, 1),
-          ),
-        );
-
-      withRoles.push({
-        ...row,
-        roleNames: roles.map((r) => r.roleName),
-      });
-    }
-
-    return withRoles;
+    return rows.map((row) => ({
+      familyMemberId: row.familyMemberId,
+      linkId: row.familyMemberId,
+      memberUserId: row.memberUserId,
+      relationshipLabel: row.relationshipLabel,
+      name: row.name,
+      fatherName: row.fatherName ?? '—',
+      aadharNo: row.aadharNo,
+      mobileNo: row.mobileNo,
+      isActive: row.isActive,
+      address: row.address,
+      pincode: row.pincode,
+      bloodGroup: row.bloodGroup,
+      dateOfBirth: row.dateOfBirth,
+      emergencyNumber: row.emergencyNumber,
+      photoUrl: row.photoUrl,
+      enrolledUserId: row.enrolledUserId,
+      publicProfileId: null as string | null,
+      familyUserId: row.enrolledUserId,
+      roleNames: [] as string[],
+    }));
   }
 
   async createFamilyMember(
@@ -331,66 +347,62 @@ export class MembersService {
     dto: CreateFamilyMemberDto,
     actingUser: JwtPayload,
   ) {
-    await this.assertMemberOwnerOrAdmin(memberUserId, actingUser);
+    if (!this.isSuperAdminActor(actingUser)) {
+      throw new ForbiddenException(
+        'Only Super Admin can add family members.',
+      );
+    }
+
     await this.assertMemberExists(memberUserId);
 
-    const [existingAadhar] = await this.databaseService.db
+    const [existingAadharUser] = await this.databaseService.db
       .select({ userId: user.userId })
       .from(user)
       .where(and(eq(user.aadharNo, dto.aadharNo), eq(user.isDeleted, 0)))
       .limit(1);
 
-    if (existingAadhar) {
+    if (existingAadharUser) {
       throw new BadRequestException(
-        'This Aadhar is already registered. Link them via admin if this is the same person.',
+        'This Aadhar is already registered as a user account.',
+      );
+    }
+
+    const [existingFamily] = await this.databaseService.db
+      .select({ familyMemberId: familyMember.familyMemberId })
+      .from(familyMember)
+      .where(
+        and(
+          eq(familyMember.memberUserId, memberUserId),
+          eq(familyMember.aadharNo, dto.aadharNo),
+          eq(familyMember.isDeleted, 0),
+        ),
+      )
+      .limit(1);
+
+    if (existingFamily) {
+      throw new BadRequestException(
+        'This family member is already listed under this member account.',
       );
     }
 
     const now = new Date();
     const fatherName = dto.fatherName?.trim() || '—';
 
-    const [familyUser] = await this.databaseService.db
-      .insert(user)
+    const [created] = await this.databaseService.db
+      .insert(familyMember)
       .values({
+        memberUserId,
         aadharNo: dto.aadharNo,
         mobileNo: dto.mobileNo,
         name: dto.name.trim(),
         fatherName,
-        feeConcession: 0,
-        publicProfileId: generatePublicProfileId(),
-        isActive: 1,
-        createdBy: actingUser.sub,
-        createdOn: now,
-        modifiedOn: now,
-      })
-      .returning();
-
-    await this.ensureUserHasRole(
-      familyUser.userId,
-      MEMBER_FAMILY_MEMBER_ROLE,
-      actingUser.sub,
-    );
-    await this.ensureUserHasRole(familyUser.userId, STUDENT_ROLE, actingUser.sub);
-
-    await this.userDetailService.upsertForUser({
-      userId: familyUser.userId,
-      name: dto.name.trim(),
-      fatherName,
-      correspondenceAddress: dto.address,
-      permanentAddress: dto.address,
-      pincode: dto.pincode ?? null,
-      dateOfBirth: dto.dateOfBirth ?? null,
-      bloodGroup: dto.bloodGroup ?? null,
-      emergencyNumber: dto.emergencyNumber ?? dto.mobileNo,
-      photoUrl: dto.photoUrl ?? null,
-    });
-
-    const [link] = await this.databaseService.db
-      .insert(memberFamilyLink)
-      .values({
-        memberUserId,
-        familyUserId: familyUser.userId,
         relationshipLabel: dto.relationshipLabel?.trim() || null,
+        address: dto.address.trim(),
+        pincode: dto.pincode ?? null,
+        bloodGroup: dto.bloodGroup ?? null,
+        dateOfBirth: dto.dateOfBirth ?? null,
+        emergencyNumber: dto.emergencyNumber ?? dto.mobileNo,
+        photoUrl: dto.photoUrl ?? null,
         isActive: 1,
         createdBy: actingUser.sub,
         createdOn: now,
@@ -399,106 +411,95 @@ export class MembersService {
       .returning();
 
     return {
-      linkId: link.linkId,
+      familyMemberId: created.familyMemberId,
+      linkId: created.familyMemberId,
       memberUserId,
-      familyUserId: familyUser.userId,
-      publicProfileId: familyUser.publicProfileId,
-      relationshipLabel: link.relationshipLabel,
-      name: familyUser.name,
-      roleNames: [MEMBER_FAMILY_MEMBER_ROLE, STUDENT_ROLE],
+      relationshipLabel: created.relationshipLabel,
+      name: created.name,
+      roleNames: [],
     };
   }
 
   async updateFamilyMember(
-    linkId: number,
+    familyMemberId: number,
     dto: UpdateFamilyMemberDto,
     actingUser: JwtPayload,
   ) {
-    const link = await this.getFamilyLink(linkId);
-    await this.assertMemberOwnerOrAdmin(link.memberUserId, actingUser);
+    const record = await this.getFamilyMemberRecord(familyMemberId);
 
-    const now = new Date();
-
-    if (dto.relationshipLabel !== undefined) {
-      await this.databaseService.db
-        .update(memberFamilyLink)
-        .set({
-          relationshipLabel: dto.relationshipLabel?.trim() || null,
-          modifiedBy: actingUser.sub,
-          modifiedOn: now,
-        })
-        .where(eq(memberFamilyLink.linkId, linkId));
+    if (!this.isSuperAdminActor(actingUser)) {
+      throw new ForbiddenException(
+        'Only Super Admin can edit family member records.',
+      );
     }
 
-    const userUpdates: Partial<typeof user.$inferInsert> = { modifiedOn: now };
+    const now = new Date();
+    const updates: Partial<typeof familyMember.$inferInsert> = {
+      modifiedBy: actingUser.sub,
+      modifiedOn: now,
+    };
+
+    if (dto.relationshipLabel !== undefined) {
+      updates.relationshipLabel = dto.relationshipLabel?.trim() || null;
+    }
 
     if (dto.name !== undefined) {
-      userUpdates.name = dto.name.trim();
+      updates.name = dto.name.trim();
     }
 
     if (dto.fatherName !== undefined) {
-      userUpdates.fatherName = dto.fatherName.trim() || '—';
+      updates.fatherName = dto.fatherName.trim() || '—';
     }
 
     if (dto.mobileNo !== undefined) {
-      userUpdates.mobileNo = dto.mobileNo.trim();
+      updates.mobileNo = dto.mobileNo.trim();
     }
 
-    if (Object.keys(userUpdates).length > 1) {
-      await this.databaseService.db
-        .update(user)
-        .set(userUpdates)
-        .where(eq(user.userId, link.familyUserId));
+    if (dto.address !== undefined) {
+      updates.address = dto.address.trim();
     }
 
-    if (
-      dto.name !== undefined ||
-      dto.fatherName !== undefined ||
-      dto.address !== undefined ||
-      dto.pincode !== undefined ||
-      dto.bloodGroup !== undefined ||
-      dto.dateOfBirth !== undefined ||
-      dto.emergencyNumber !== undefined ||
-      dto.photoUrl !== undefined
-    ) {
-      const [familyUser] = await this.databaseService.db
-        .select()
-        .from(user)
-        .where(eq(user.userId, link.familyUserId))
-        .limit(1);
-
-      if (familyUser) {
-        const detail = await this.userDetailService.findByUserId(
-          link.familyUserId,
-        );
-
-        await this.userDetailService.upsertForUser({
-          userId: link.familyUserId,
-          name: dto.name?.trim() ?? familyUser.name,
-          fatherName: dto.fatherName?.trim() ?? familyUser.fatherName,
-          correspondenceAddress: dto.address ?? detail?.correspondenceAddress,
-          permanentAddress: dto.address ?? detail?.permanentAddress,
-          pincode: dto.pincode ?? detail?.pincode,
-          bloodGroup: dto.bloodGroup ?? detail?.bloodGroup,
-          dateOfBirth: dto.dateOfBirth ?? detail?.dateOfBirth,
-          emergencyNumber: dto.emergencyNumber ?? detail?.emergencyNumber,
-          occupation: detail?.occupation,
-          photoUrl: dto.photoUrl ?? undefined,
-        });
-      }
+    if (dto.pincode !== undefined) {
+      updates.pincode = dto.pincode ?? null;
     }
 
-    return this.getFamilyLink(linkId);
+    if (dto.bloodGroup !== undefined) {
+      updates.bloodGroup = dto.bloodGroup ?? null;
+    }
+
+    if (dto.dateOfBirth !== undefined) {
+      updates.dateOfBirth = dto.dateOfBirth ?? null;
+    }
+
+    if (dto.emergencyNumber !== undefined) {
+      updates.emergencyNumber = dto.emergencyNumber ?? null;
+    }
+
+    if (dto.photoUrl !== undefined) {
+      updates.photoUrl = dto.photoUrl ?? null;
+    }
+
+    await this.databaseService.db
+      .update(familyMember)
+      .set(updates)
+      .where(eq(familyMember.familyMemberId, familyMemberId));
+
+    return this.getFamilyMemberRecord(familyMemberId);
   }
 
-  async removeFamilyMember(linkId: number, actingUser: JwtPayload) {
-    const link = await this.getFamilyLink(linkId);
-    await this.assertMemberOwnerOrAdmin(link.memberUserId, actingUser);
+  async removeFamilyMember(familyMemberId: number, actingUser: JwtPayload) {
+    const record = await this.getFamilyMemberRecord(familyMemberId);
+
+    if (!this.isSuperAdminActor(actingUser)) {
+      throw new ForbiddenException(
+        'Only Super Admin can remove family member records.',
+      );
+    }
 
     const now = new Date();
 
     await this.databaseService.db
-      .update(memberFamilyLink)
+      .update(familyMember)
       .set({
         isDeleted: 1,
         isActive: 0,
@@ -506,9 +507,9 @@ export class MembersService {
         deletedOn: now,
         modifiedOn: now,
       })
-      .where(eq(memberFamilyLink.linkId, linkId));
+      .where(eq(familyMember.familyMemberId, familyMemberId));
 
-    return { removed: true, linkId };
+    return { removed: true, linkId: familyMemberId, familyMemberId };
   }
 
   private async assertMemberExists(memberUserId: number) {
@@ -533,22 +534,22 @@ export class MembersService {
     return row;
   }
 
-  private async getFamilyLink(linkId: number) {
-    const [link] = await this.databaseService.db
+  private async getFamilyMemberRecord(familyMemberId: number) {
+    const [record] = await this.databaseService.db
       .select()
-      .from(memberFamilyLink)
+      .from(familyMember)
       .where(
         and(
-          eq(memberFamilyLink.linkId, linkId),
-          eq(memberFamilyLink.isDeleted, 0),
+          eq(familyMember.familyMemberId, familyMemberId),
+          eq(familyMember.isDeleted, 0),
         ),
       )
       .limit(1);
 
-    if (!link) {
-      throw new NotFoundException('Family link not found');
+    if (!record) {
+      throw new NotFoundException('Family member not found');
     }
 
-    return link;
+    return record;
   }
 }

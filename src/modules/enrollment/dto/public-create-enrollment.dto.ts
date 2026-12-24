@@ -176,4 +176,15 @@ export class PublicCreateEnrollmentDto {
   @IsInt()
   @Min(VALIDATION.POSITIVE_ID.MIN)
   selectedFamilyUserId?: number;
+
+  @ApiPropertyOptional({
+    example: 5,
+    description:
+      'Family member row id from the member household list (50% discount when selected)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(VALIDATION.POSITIVE_ID.MIN)
+  selectedFamilyMemberId?: number;
 }

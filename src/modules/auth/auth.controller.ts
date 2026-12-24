@@ -13,6 +13,7 @@ import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { AuthService } from './auth.service';
+import { LoginWithMobileDto } from './dto/login-with-mobile.dto';
 import { LoginWithOtpDto } from './dto/login-with-otp.dto';
 import { LoginDto } from './dto/login.dto';
 
@@ -33,6 +34,16 @@ export class AuthController {
   @ApiOperation({ summary: 'Login with verified mobile OTP token' })
   loginWithOtp(@Body() dto: LoginWithOtpDto) {
     return this.authService.loginWithOtp(dto);
+  }
+
+  @Post('login/mobile')
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'UAT-only: login with mobile + test password (disabled in production)',
+  })
+  loginWithMobile(@Body() dto: LoginWithMobileDto) {
+    return this.authService.loginWithMobilePassword(dto);
   }
 
   @Get('me')

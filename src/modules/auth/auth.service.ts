@@ -11,6 +11,15 @@ import { DatabaseService } from '../../database/database.service';
 import { user } from '../../database/schema';
 import { OtpService } from '../otp/otp.service';
 import { AuthorizationService } from './authorization.service';
+import {
+  COACH_ROLE,
+  MEMBER_ROLE,
+} from '../../common/constants/role.constants';
+import {
+  isUatTestLoginEnabled,
+  matchesUatTestLoginPassword,
+} from '../../common/utils/uat-test-login.util';
+import { LoginWithMobileDto } from './dto/login-with-mobile.dto';
 import { LoginWithOtpDto } from './dto/login-with-otp.dto';
 import { LoginDto } from './dto/login.dto';
 
@@ -138,6 +147,72 @@ export class AuthService {
     );
   }
 
+  async loginWithMobilePassword(dto: LoginWithMobileDto) {
+    if (!isUatTestLoginEnabled()) {
+      throw new UnauthorizedException('This login method is not available');
+    }
+
+    const passwordOk = await matchesUatTestLoginPassword(dto.password);
+
+    if (!passwordOk) {
+      throw new UnauthorizedException('Invalid mobile number or password');
+    }
+
+    const linkedUsers =
+      await this.authorizationService.findLinkedUsersByMobile(dto.mobileNo);
+
+    if (linkedUsers.length === 0) {
+      const anyOnMobile =
+        await this.authorizationService.findUsersByMobileIncludingInactive(
+          dto.mobileNo,
+        );
+
+      if (anyOnMobile.some((record) => record.isActive === 0)) {
+        throw new UnauthorizedException(
+          'Your account on this mobile number has been deactivated. Please contact Khelgaon admin.',
+        );
+      }
+    }
+
+    const eligible = [];
+
+    for (const candidate of linkedUsers) {
+      const roles = await this.authorizationService.resolveRolesForUser(
+        candidate.userId,
+      );
+      const roleNames = roles.map((r) => r.roleName);
+
+      if (
+        roleNames.includes(MEMBER_ROLE) ||
+        roleNames.includes(COACH_ROLE)
+      ) {
+        eligible.push({ user: candidate, roles });
+      }
+    }
+
+    if (eligible.length === 0) {
+      throw new UnauthorizedException(
+        'No coach or member account found for this mobile number',
+      );
+    }
+
+    const preferred =
+      eligible.find((entry) =>
+        entry.roles.some((r) => r.roleName === MEMBER_ROLE),
+      ) ?? eligible[0];
+
+  const mobileRoles =
+      await this.authorizationService.resolveRolesForMobile(dto.mobileNo);
+
+    return this.signSession(
+      preferred.user,
+      'password',
+      mobileRoles,
+      dto.mobileNo,
+      linkedUsers.length,
+    );
+  }
+
   async loginWithOtp(dto: LoginWithOtpDto) {
     const verification = await this.otpService.consumeVerificationToken(
       dto.verificationToken,
@@ -149,6 +224,17 @@ export class AuthService {
     );
 
     if (linkedUsers.length === 0) {
+      const anyOnMobile =
+        await this.authorizationService.findUsersByMobileIncludingInactive(
+          verification.mobileNo,
+        );
+
+      if (anyOnMobile.some((record) => record.isActive === 0)) {
+        throw new UnauthorizedException(
+          'Your account on this mobile number has been deactivated. Please contact Khelgaon admin.',
+        );
+      }
+
       throw new UnauthorizedException(
         'No registered account found for this mobile number',
       );

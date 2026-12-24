@@ -8,6 +8,10 @@ import {
 import { and, count, desc, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
 import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
 import { generatePublicProfileId } from '../../common/utils/public-profile-id.util';
+import {
+  hashUatTestLoginPassword,
+  isUatTestLoginEnabled,
+} from '../../common/utils/uat-test-login.util';
 import { AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE } from '../../common/constants/enrollment.constants';
 import {
   COACH_ROLE,
@@ -19,6 +23,7 @@ import { DatabaseService } from '../../database/database.service';
 import {
   bookings,
   enrollment,
+  enrollmentActionLog,
   paymentTransaction,
   role,
   sports,
@@ -311,7 +316,47 @@ export class UserService {
       dto.sportsId,
     );
 
+    await this.maybeApplyUatTestLoginCredentials(
+      created.userId,
+      dto.roleId,
+      dto.mobileNo,
+    );
+
     return this.getAdminUserById(created.userId);
+  }
+
+  private async maybeApplyUatTestLoginCredentials(
+    userId: number,
+    roleId: number,
+    mobileNo: string,
+  ) {
+    if (!isUatTestLoginEnabled()) {
+      return;
+    }
+
+    const [roleRow] = await this.databaseService.db
+      .select({ roleName: role.roleName })
+      .from(role)
+      .where(eq(role.roleId, roleId))
+      .limit(1);
+
+    const roleName = roleRow?.roleName;
+
+    if (roleName !== COACH_ROLE && roleName !== MEMBER_ROLE) {
+      return;
+    }
+
+    const passwordHash = await hashUatTestLoginPassword();
+    const now = new Date();
+
+    await this.databaseService.db
+      .update(user)
+      .set({
+        passwordHash,
+        username: mobileNo.trim(),
+        modifiedOn: now,
+      })
+      .where(eq(user.userId, userId));
   }
 
   async findAllAdmin(query: ListUsersQueryDto) {
@@ -502,14 +547,61 @@ export class UserService {
       throw new BadRequestException('User is already inactive');
     }
 
+    const now = new Date();
+
     await this.databaseService.db
       .update(user)
       .set({
         isActive: 0,
         modifiedBy: modifiedBy ?? null,
-        modifiedOn: new Date(),
+        modifiedOn: now,
       })
       .where(eq(user.userId, id));
+
+    const activeEnrollments = await this.databaseService.db
+      .select({
+        enrollmentId: enrollment.enrollmentId,
+        remarks: enrollment.remarks,
+        endDate: enrollment.endDate,
+        isActive: enrollment.isActive,
+      })
+      .from(enrollment)
+      .where(
+        and(
+          eq(enrollment.userId, id),
+          eq(enrollment.isDeleted, 0),
+          eq(enrollment.isActive, 1),
+        ),
+      );
+
+    for (const row of activeEnrollments) {
+      const remarks =
+        row.remarks?.trim().length
+          ? `${row.remarks.trim()} | User deactivated (account inactive)`
+          : 'User deactivated (account inactive)';
+
+      await this.databaseService.db
+        .update(enrollment)
+        .set({
+          isActive: 0,
+          remarks,
+          modifiedBy: modifiedBy ?? null,
+          modifiedOn: now,
+        })
+        .where(eq(enrollment.enrollmentId, row.enrollmentId));
+
+      await this.databaseService.db.insert(enrollmentActionLog).values({
+        enrollmentId: row.enrollmentId,
+        actionType: 'deactivate',
+        reason: 'User account deactivated',
+        performedBy: modifiedBy ?? null,
+        previousEndDate: row.endDate,
+        newEndDate: row.endDate,
+        previousIsActive: row.isActive,
+        newIsActive: 0,
+        performedOn: now,
+      });
+    }
 
     return this.getAdminUserById(id);
   }

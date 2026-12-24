@@ -17,6 +17,12 @@ export function validateEnvironmentAtStartup(
     return;
   }
 
+  if (env.UAT_TEST_LOGIN_ENABLED === 'true') {
+    throw new Error(
+      'UAT_TEST_LOGIN_ENABLED must not be set in production.',
+    );
+  }
+
   const required: { key: string; value: string | undefined }[] = [
     { key: 'JWT_SECRET', value: env.JWT_SECRET },
     { key: 'DATABASE_URL', value: env.DATABASE_URL },
