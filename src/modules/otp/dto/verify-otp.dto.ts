@@ -15,7 +15,7 @@ export class VerifyOtpDto {
   @Matches(MOBILE_NO_PATTERN, { message: MOBILE_NO_MESSAGE })
   mobileNo: string;
 
-  @ApiProperty({ example: '7320', description: 'OTP digits from SMS (4)' })
+  @ApiProperty({ example: '1234', description: 'OTP (4 digits; UAT fixed code)' })
   @TrimString()
   @IsString()
   @Length(4, 4)

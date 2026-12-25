@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, Min, ValidateIf } from 'class-validator';
+import { IsInt, IsNumber, IsOptional, Min, ValidateIf } from 'class-validator';
 import { VALIDATION } from '../../../common/constants/validation.constants';
 
 export class RenewEnrollmentCheckoutDto {
@@ -29,4 +29,14 @@ export class RenewEnrollmentCheckoutDto {
   @IsInt()
   @Min(VALIDATION.POSITIVE_ID.MIN)
   categoryId?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Super Admin manual discount in rupees (subtracted from renewal total)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  adminDiscountAmount?: number;
 }

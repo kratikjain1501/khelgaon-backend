@@ -22,6 +22,7 @@ import {
   lte,
   ne,
   or,
+  gt,
 } from 'drizzle-orm';
 import { DatabaseService } from '../../database/database.service';
 import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
@@ -810,6 +811,66 @@ export class EnrollmentService {
     return record.endDate > today;
   }
 
+  /** Another paid enrollment row exists for same student + sport (e.g. after fresh enroll). */
+  private async hasNewerPaidEnrollmentForSport(
+    aadharNo: string,
+    sportsId: number,
+    enrollmentId: number,
+  ) {
+    const [row] = await this.databaseService.db
+      .select({ enrollmentId: enrollment.enrollmentId })
+      .from(enrollment)
+      .innerJoin(user, eq(enrollment.userId, user.userId))
+      .where(
+        and(
+          eq(user.aadharNo, aadharNo),
+          eq(user.isDeleted, 0),
+          eq(enrollment.sportsId, sportsId),
+          eq(enrollment.isDeleted, 0),
+          eq(enrollment.transactionStatus, 'Paid'),
+          gt(enrollment.enrollmentId, enrollmentId),
+        ),
+      )
+      .limit(1);
+
+    return Boolean(row);
+  }
+
+  private async computeCanRenewForRecord(record: {
+    enrollmentId: number;
+    aadharNo: string;
+    sportsId: number;
+    isActive: number;
+    endDate: string;
+    transactionStatus: string | null;
+  }) {
+    if (!this.canRenewEnrollmentRecord(record)) {
+      return false;
+    }
+
+    if (
+      await this.hasOtherActiveEnrollmentInSport(
+        record.aadharNo,
+        record.sportsId,
+        record.enrollmentId,
+      )
+    ) {
+      return false;
+    }
+
+    if (
+      await this.hasNewerPaidEnrollmentForSport(
+        record.aadharNo,
+        record.sportsId,
+        record.enrollmentId,
+      )
+    ) {
+      return false;
+    }
+
+    return true;
+  }
+
   private canRenewEnrollmentRecord(record: {
     isActive: number;
     endDate: string;
@@ -892,6 +953,18 @@ export class EnrollmentService {
       );
     }
 
+    if (
+      await this.hasNewerPaidEnrollmentForSport(
+        aadharNo,
+        sportsId,
+        enrollmentId,
+      )
+    ) {
+      throw new BadRequestException(
+        'A newer enrollment already exists for this student and sport. Renew the latest enrollment only.',
+      );
+    }
+
     return row;
   }
 
@@ -922,12 +995,14 @@ export class EnrollmentService {
 
       if (
         latest &&
-        this.canRenewEnrollmentRecord(latest) &&
-        !(await this.hasOtherActiveEnrollmentInSport(
-          dto.aadharNo,
-          dto.sportsId,
-          latest.enrollmentId,
-        ))
+        (await this.computeCanRenewForRecord({
+          enrollmentId: latest.enrollmentId,
+          aadharNo: dto.aadharNo,
+          sportsId: dto.sportsId,
+          isActive: latest.isActive,
+          endDate: latest.endDate,
+          transactionStatus: latest.transactionStatus,
+        }))
       ) {
         canRenew = true;
         renewEnrollmentId = latest.enrollmentId;
@@ -1185,6 +1260,17 @@ export class EnrollmentService {
     actingUser?: JwtPayload,
   ): Promise<EnrollmentFeeQuote> {
     const isSuperAdminActor = this.isSuperAdminActor(actingUser);
+
+    if (
+      !isSuperAdminActor &&
+      dto.adminDiscountAmount !== undefined &&
+      dto.adminDiscountAmount > 0
+    ) {
+      throw new ForbiddenException(
+        'Only Super Admin can preview a manual discount on fees',
+      );
+    }
+
     let memberDiscountPercent = 0;
 
     const skipRegistrationFee = await this.shouldSkipRegistrationFeeForRenewal(
@@ -1243,7 +1329,7 @@ export class EnrollmentService {
       renewalAnchoredToPaymentDate = coverage.renewalAnchoredToPaymentDate;
     }
 
-    return {
+    let feeQuote: EnrollmentFeeQuote = {
       ...quote,
       adminDiscountAllowed: isSuperAdminActor,
       isRenewal: skipRegistrationFee,
@@ -1251,6 +1337,24 @@ export class EnrollmentService {
       projectedCoverageEnd,
       renewalAnchoredToPaymentDate,
     };
+
+    if (
+      isSuperAdminActor &&
+      dto.adminDiscountAmount !== undefined &&
+      dto.adminDiscountAmount !== null
+    ) {
+      feeQuote = this.applyAdminDiscountAmount(
+        {
+          ...feeQuote,
+          adminDiscountAllowed: true,
+          adminDiscountApplied: false,
+          adminDiscountAmount: '0.00',
+        },
+        dto.adminDiscountAmount,
+      );
+    }
+
+    return feeQuote;
   }
 
   private async shouldSkipRegistrationFeeForRenewal(
@@ -1339,8 +1443,16 @@ export class EnrollmentService {
   private async preparePublicEnrollmentContext(
     dto: PublicCreateEnrollmentDto,
     actingUser?: JwtPayload,
+    options?: {
+      fromPaidCheckout?: boolean;
+      checkoutSuperAdminActor?: boolean;
+    },
   ): Promise<PublicEnrollmentPersistContext> {
-    const isSuperAdminActor = this.isSuperAdminActor(actingUser);
+    const jwtSuperAdmin = this.isSuperAdminActor(actingUser);
+    const privilegedFeesFromCheckout =
+      options?.fromPaidCheckout === true &&
+      options.checkoutSuperAdminActor === true;
+    const isSuperAdminActor = jwtSuperAdmin || privilegedFeesFromCheckout;
 
     if (
       !isSuperAdminActor &&
@@ -1362,6 +1474,12 @@ export class EnrollmentService {
     const isRenewal = dto.renewEnrollmentId != null;
 
     if (isRenewal) {
+      if (dto.selectedFamilyUserId || dto.selectedFamilyMemberId) {
+        throw new BadRequestException(
+          'Renewal applies only to the student on this enrollment. Do not select another household member.',
+        );
+      }
+
       await this.validateRenewalEnrollment(
         dto.renewEnrollmentId!,
         dto.aadharNo,
@@ -1795,16 +1913,28 @@ export class EnrollmentService {
     dto: RenewEnrollmentCheckoutDto,
     actingUser: JwtPayload,
   ) {
-    const sessionMobile = actingUser.mobileNo?.trim();
+    const sessionMobile = actingUser.mobileNo?.trim() ?? '';
+    const isSuperAdmin = this.isSuperAdminActor(actingUser);
 
-    if (!sessionMobile) {
+    if (!sessionMobile && !isSuperAdmin) {
       throw new BadRequestException('Logged-in mobile number is required');
+    }
+
+    if (
+      !isSuperAdmin &&
+      dto.adminDiscountAmount !== undefined &&
+      dto.adminDiscountAmount > 0
+    ) {
+      throw new ForbiddenException(
+        'Only Super Admin can apply a manual discount during renewal',
+      );
     }
 
     const renewalDto = await this.buildPublicDtoForRenewal(
       dto.enrollmentId,
       sessionMobile,
       dto,
+      actingUser,
     );
 
     return this.initiatePublicEnrollmentPayment(renewalDto, actingUser, {
@@ -1816,7 +1946,9 @@ export class EnrollmentService {
     enrollmentId: number,
     sessionMobile: string,
     dto: RenewEnrollmentCheckoutDto,
+    actingUser?: JwtPayload,
   ): Promise<PublicCreateEnrollmentDto> {
+    const isSuperAdmin = this.isSuperAdminActor(actingUser);
     const [row] = await this.databaseService.db
       .select({
         enrollmentId: enrollment.enrollmentId,
@@ -1855,11 +1987,15 @@ export class EnrollmentService {
     const linkedToSession =
       row.mobileNo === sessionMobile || row.accountMobile === sessionMobile;
 
-    if (!linkedToSession) {
+    if (!linkedToSession && !isSuperAdmin) {
       throw new ForbiddenException(
         'This enrollment is not linked to your logged-in mobile number',
       );
     }
+
+    const paymentMobile = linkedToSession
+      ? sessionMobile
+      : row.mobileNo.trim();
 
     const address =
       row.correspondenceAddress?.trim() ||
@@ -1875,7 +2011,7 @@ export class EnrollmentService {
     return {
       verificationToken: 'renewal-session',
       aadharNo: row.aadharNo,
-      mobileNo: sessionMobile,
+      mobileNo: paymentMobile,
       name: row.studentName,
       fatherName: row.detailFatherName ?? row.fatherName,
       address,
@@ -1888,6 +2024,10 @@ export class EnrollmentService {
       slotId: dto.slotId,
       categoryId: dto.categoryId ?? row.categoryId ?? null,
       renewEnrollmentId: enrollmentId,
+      ...(dto.adminDiscountAmount !== undefined &&
+      dto.adminDiscountAmount !== null
+        ? { adminDiscountAmount: dto.adminDiscountAmount }
+        : {}),
     };
   }
 
@@ -1945,7 +2085,10 @@ export class EnrollmentService {
       context: 'enrollment',
       amount: formatHdfcAmount(amount),
       mobileNo: dto.mobileNo,
-      payload: dto as unknown as Record<string, unknown>,
+      payload: {
+        ...(dto as unknown as Record<string, unknown>),
+        checkoutSuperAdminActor: context.isSuperAdminActor,
+      },
       expiresAt,
     });
 
@@ -2117,7 +2260,16 @@ export class EnrollmentService {
       gateway.amount ?? String(checkout.amount),
     );
 
-    const context = await this.preparePublicEnrollmentContext(dto, actingUser);
+    const checkoutPayload = checkout.payload as Record<string, unknown>;
+    const adminDiscountStored = Number(checkoutPayload.adminDiscountAmount ?? 0);
+    const checkoutSuperAdminActor =
+      checkoutPayload.checkoutSuperAdminActor === true ||
+      (Number.isFinite(adminDiscountStored) && adminDiscountStored > 0);
+
+    const context = await this.preparePublicEnrollmentContext(dto, actingUser, {
+      fromPaidCheckout: true,
+      checkoutSuperAdminActor,
+    });
 
     if (!paymentAmountsEqual(context.feeQuote.totalFee, checkout.amount)) {
       throw new BadRequestException(
@@ -2807,13 +2959,14 @@ export class EnrollmentService {
     const results = [];
 
     for (const record of records) {
-      const canRenew =
-        this.canRenewEnrollmentRecord(record) &&
-        !(await this.hasOtherActiveEnrollmentInSport(
-          record.aadharNo,
-          record.sportsId,
-          record.enrollmentId,
-        ));
+      const canRenew = await this.computeCanRenewForRecord({
+        enrollmentId: record.enrollmentId,
+        aadharNo: record.aadharNo,
+        sportsId: record.sportsId,
+        isActive: record.isActive,
+        endDate: record.endDate,
+        transactionStatus: record.transactionStatus,
+      });
 
       const roles = await this.authorizationService.resolveRolesForUser(
         record.userId,

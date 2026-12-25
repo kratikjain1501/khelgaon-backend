@@ -13,6 +13,7 @@ import {
 } from '../../common/constants/otp.constants';
 import { DatabaseService } from '../../database/database.service';
 import { otpSession } from '../../database/schema';
+import { isUatTestLoginEnabled } from '../../common/utils/uat-test-login.util';
 import { SendOtpDto } from './dto/send-otp.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { OTP_DELIVERY_PROVIDER } from './providers/otp-delivery.provider';
@@ -52,6 +53,29 @@ export class OtpService {
       'otp.verificationTokenExpiresIn',
       '15m',
     );
+  }
+
+  private getFixedOtpCode() {
+    return this.configService.get<string>('otp.fixedCode', '1234').trim();
+  }
+
+  /** Dev / UAT: accept OTP_FIXED_CODE even when MSG91 is the delivery provider. */
+  private shouldAcceptFixedOtpBypass() {
+    const provider = this.configService.get<string>('otp.provider', 'fixed');
+    if (provider === 'fixed') {
+      return true;
+    }
+
+    const nodeEnv = this.configService.get<string>('nodeEnv');
+    if (nodeEnv !== 'production') {
+      return true;
+    }
+
+    return isUatTestLoginEnabled();
+  }
+
+  private matchesFixedOtpCode(otp: string) {
+    return otp.trim() === this.getFixedOtpCode();
   }
 
   private async getLatestOpenSession(mobileNo: string, purpose: OtpPurpose) {
@@ -167,11 +191,20 @@ export class OtpService {
       );
     }
 
-    const isValid = await this.otpDeliveryProvider.verifyOtp({
+    let isValid = await this.otpDeliveryProvider.verifyOtp({
       mobileNo: dto.mobileNo,
       otp: dto.otp,
       providerRequestId: session.providerRequestId,
     });
+
+    if (
+      !isValid &&
+      this.shouldAcceptFixedOtpBypass() &&
+      this.matchesFixedOtpCode(dto.otp)
+    ) {
+      isValid = true;
+    }
+
     const now = new Date();
 
     await this.databaseService.db

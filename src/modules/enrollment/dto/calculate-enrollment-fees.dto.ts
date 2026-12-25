@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -82,4 +83,14 @@ export class CalculateEnrollmentFeesDto {
   @IsInt()
   @Min(VALIDATION.POSITIVE_ID.MIN)
   selectedFamilyMemberId?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Super Admin manual discount preview in rupees (quote only; checkout must send again)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  adminDiscountAmount?: number;
 }
