@@ -24,12 +24,23 @@ export function resolveDrizzlePublicMessage(
   const cause = getPgCause(error);
   const code = cause?.code;
 
-  if (code === '42703') {
+  if (code === '42703' || code === '42P01') {
     return {
       status: 503,
       message: isProduction
-        ? 'Payment could not be completed because the server database is not up to date. Contact support with your order reference.'
-        : `Database schema is missing a column (${cause?.message ?? 'unknown'}). Run: npm run db:migrate:run`,
+        ? 'The service is temporarily unavailable. Please try again later or contact support.'
+        : code === '42P01'
+          ? `Database table missing (${cause?.message ?? 'unknown'}). Run: npm run db:migrate:run`
+          : `Database schema is missing a column (${cause?.message ?? 'unknown'}). Run: npm run db:migrate:run`,
+    };
+  }
+
+  if (code === 'ECONNREFUSED' || code === 'ENOTFOUND') {
+    return {
+      status: 503,
+      message: isProduction
+        ? 'The service is temporarily unavailable.'
+        : `Cannot reach PostgreSQL (${cause?.message ?? code}). Check DATABASE_URL and SSH tunnel (port 5433) if using UAT.`,
     };
   }
 

@@ -25,6 +25,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:run": "ts-node --transpile-only src/database/migrate.ts",
+    "db:check": "ts-node --transpile-only scripts/db-check.ts",
     "db:ensure": "ts-node --transpile-only scripts/ensure-db.ts",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
@@ -51,6 +52,7 @@
     "class-validator": "^0.15.1",
     "cloudinary": "^2.7.0",
     "drizzle-orm": "^0.45.2",
+    "exceljs": "^4.4.0",
     "pg": "^8.21.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"

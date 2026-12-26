@@ -1,9 +1,11 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { and, eq, ne } from 'drizzle-orm';
+import { INITIAL_PHASE_LOCK_MASTER_DATA } from '../../common/constants/initial-phase.constants';
 import {
   ACTIVE_BOOKING_WORKFLOW_ACTION_NAMES,
   LEGACY_ACTIVE_BOOKING_STATUS_CODES,
@@ -72,6 +74,12 @@ export class WorkflowActionService {
   }
 
   async create(dto: CreateWorkflowActionDto) {
+    if (INITIAL_PHASE_LOCK_MASTER_DATA) {
+      throw new BadRequestException(
+        'Workflow actions cannot be added during the initial phase.',
+      );
+    }
+
     const normalizedName = this.normalizeName(dto.name);
     await this.ensureUniqueName(normalizedName);
 
@@ -201,6 +209,12 @@ export class WorkflowActionService {
   }
 
   async remove(id: number) {
+    if (INITIAL_PHASE_LOCK_MASTER_DATA) {
+      throw new BadRequestException(
+        'Workflow actions cannot be deleted during the initial phase.',
+      );
+    }
+
     const current = await this.findOne(id);
     this.assertDeletableAction(current);
 

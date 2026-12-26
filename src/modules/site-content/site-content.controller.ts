@@ -48,6 +48,15 @@ export class SiteContentController {
     return this.siteContentService.findAllForAdmin(query.type);
   }
 
+  @Get(':id')
+  @ApiOperation({ summary: 'Get one published achievement or gallery activity' })
+  findPublishedOne(
+    @Param('id', ParseIntPipe) id: number,
+    @Query() query: ListSiteContentQueryDto,
+  ) {
+    return this.siteContentService.findPublishedById(id, query.type);
+  }
+
   @Post()
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, PermissionsGuard)

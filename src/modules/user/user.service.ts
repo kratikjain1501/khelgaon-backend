@@ -7,6 +7,10 @@ import {
 } from '@nestjs/common';
 import { and, count, desc, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
 import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
+import {
+  buildXlsxBuffer,
+  type SpreadsheetColumn,
+} from '../../common/utils/spreadsheet-export.util';
 import { generatePublicProfileId } from '../../common/utils/public-profile-id.util';
 import {
   hashUatTestLoginPassword,
@@ -32,6 +36,7 @@ import {
   userRole,
   workflow,
 } from '../../database/schema';
+import { UserDetailService } from '../user-detail/user-detail.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -44,7 +49,10 @@ const ADMIN_ASSIGNABLE_ROLE_NAMES = [
 
 @Injectable()
 export class UserService {
-  constructor(private readonly databaseService: DatabaseService) {}
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly userDetailService: UserDetailService,
+  ) {}
 
   private readonly adminUserSelectFields = {
     userId: user.userId,
@@ -57,6 +65,7 @@ export class UserService {
     createdOn: user.createdOn,
     roleId: user.roleId,
     roleName: role.roleName,
+    photoUrl: userDetail.photoUrl,
   };
 
   private mapUserRecord(record: {
@@ -72,6 +81,7 @@ export class UserService {
     roleName: string | null;
     sportsId?: number | null;
     sportsName?: string | null;
+    photoUrl?: string | null;
   }) {
     return {
       userId: record.userId,
@@ -86,6 +96,7 @@ export class UserService {
       roleName: record.roleName,
       sportsId: record.sportsId ?? null,
       sportsName: record.sportsName ?? null,
+      photoUrl: record.photoUrl?.trim() || null,
     };
   }
 
@@ -322,6 +333,15 @@ export class UserService {
       dto.mobileNo,
     );
 
+    if (dto.photoUrl?.trim()) {
+      await this.userDetailService.upsertForUser({
+        userId: created.userId,
+        name: created.name,
+        fatherName: created.fatherName,
+        photoUrl: dto.photoUrl.trim(),
+      });
+    }
+
     return this.getAdminUserById(created.userId);
   }
 
@@ -391,6 +411,10 @@ export class UserService {
       conditions.push(eq(user.isActive, 1));
     }
 
+    if (query.roleId != null) {
+      conditions.push(eq(user.roleId, query.roleId));
+    }
+
     const whereClause = and(...conditions);
     const offset = (query.page - 1) * query.limit;
 
@@ -405,6 +429,7 @@ export class UserService {
       .select(this.adminUserSelectFields)
       .from(user)
       .leftJoin(role, eq(user.roleId, role.roleId))
+      .leftJoin(userDetail, eq(userDetail.userId, user.userId))
       .where(whereClause)
       .orderBy(desc(user.createdOn), desc(user.userId))
       .limit(query.limit)
@@ -428,6 +453,28 @@ export class UserService {
     };
   }
 
+  async exportAdminXlsx(query: ListUsersQueryDto) {
+    const { data } = await this.findAllAdmin({
+      ...query,
+      page: 1,
+      limit: 10_000,
+    });
+
+    type ExportRow = (typeof data)[number];
+    const columns: SpreadsheetColumn<ExportRow>[] = [
+      { header: 'User ID', value: (row) => row.userId },
+      { header: 'Name', value: (row) => row.name },
+      { header: 'Aadhar', value: (row) => row.aadharNo },
+      { header: 'Mobile', value: (row) => row.mobileNo },
+      { header: 'Role', value: (row) => row.roleName },
+      { header: 'Sport', value: (row) => row.sportsName },
+      { header: 'Status', value: (row) => (row.isActive === 1 ? 'Active' : 'Inactive') },
+      { header: 'Created On', value: (row) => row.createdOn },
+    ];
+
+    return buildXlsxBuffer(data, columns, 'Users');
+  }
+
   async findAll() {
     return this.findAllAdmin({ page: 1, limit: 100, status: 'all' });
   }
@@ -441,6 +488,7 @@ export class UserService {
       .select(this.adminUserSelectFields)
       .from(user)
       .leftJoin(role, eq(user.roleId, role.roleId))
+      .leftJoin(userDetail, eq(userDetail.userId, user.userId))
       .where(and(eq(user.userId, id), eq(user.isDeleted, 0)))
       .limit(1);
 

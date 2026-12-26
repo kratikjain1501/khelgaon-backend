@@ -9,8 +9,10 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { PERMISSIONS } from '../../common/constants/permissions.constants';
@@ -19,6 +21,8 @@ import { RequirePermissions } from '../../common/decorators/require-permissions.
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
+import { XLSX_MIME_TYPE } from '../../common/utils/spreadsheet-export.util';
 import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { CalculateEnrollmentFeesDto } from './dto/calculate-enrollment-fees.dto';
 import { CheckEnrollmentEligibilityDto } from './dto/check-enrollment-eligibility.dto';
@@ -195,6 +199,26 @@ export class EnrollmentController {
     @Req() req: { user: JwtPayload },
   ) {
     return this.enrollmentService.findAllAdmin(query, req.user);
+  }
+
+  @Get('export')
+  @UseGuards(JwtAuthGuard, PermissionsGuard, SuperAdminGuard)
+  @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Export enrollments as Excel (Super Admin)' })
+  async exportXlsx(
+    @Query() query: ListEnrollmentsQueryDto,
+    @Req() req: { user: JwtPayload },
+    @Res() res: Response,
+  ) {
+    const body = await this.enrollmentService.exportAdminXlsx(query, req.user);
+    const date = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', XLSX_MIME_TYPE);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="enrollments-${date}.xlsx"`,
+    );
+    res.send(body);
   }
 
   @Get(':id/payment-history')

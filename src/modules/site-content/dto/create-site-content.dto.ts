@@ -1,5 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsIn,
   IsNotEmpty,
   IsOptional,
@@ -56,4 +59,24 @@ export class CreateSiteContentDto extends AuditCreateFieldsDto {
   @MaxLength(IMAGE_URL_MAX_LENGTH)
   @Matches(IMAGE_URL_PATTERN, { message: IMAGE_URL_MESSAGE })
   imageUrl?: string;
+
+  @ApiPropertyOptional({
+    description: 'Extra images for detail page; cover is imageUrl',
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(24)
+  @IsString({ each: true })
+  @MaxLength(IMAGE_URL_MAX_LENGTH, { each: true })
+  @Matches(IMAGE_URL_PATTERN, { each: true, message: IMAGE_URL_MESSAGE })
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? value
+          .filter((entry): entry is string => typeof entry === 'string')
+          .map((url) => url.trim())
+          .filter(Boolean)
+      : value,
+  )
+  additionalImageUrls?: string[];
 }

@@ -9,16 +9,21 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import type { JwtPayload } from '../../common/types/jwt-payload.type';
-import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '../../common/constants/permissions.constants';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { CreatePaymentTransactionDto } from './dto/create-payment-transaction.dto';
+import { ListPaymentTransactionsQueryDto } from './dto/list-payment-transactions-query.dto';
 import { UpdatePaymentTransactionDto } from './dto/update-payment-transaction.dto';
+import { XLSX_MIME_TYPE } from '../../common/utils/spreadsheet-export.util';
 import { PaymentTransactionService } from './payment-transaction.service';
 
 @ApiTags('payment-transactions')
@@ -38,9 +43,30 @@ export class PaymentTransactionController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Get all payment transactions' })
-  findAll() {
-    return this.paymentTransactionService.findAll();
+  @ApiOperation({
+    summary: 'List payment transactions (newest first) with filters',
+  })
+  findAll(@Query() query: ListPaymentTransactionsQueryDto) {
+    return this.paymentTransactionService.findAllAdmin(query);
+  }
+
+  @Get('export')
+  @UseGuards(SuperAdminGuard)
+  @ApiOperation({
+    summary: 'Export filtered payment transactions as Excel (Super Admin)',
+  })
+  async exportXlsx(
+    @Query() query: ListPaymentTransactionsQueryDto,
+    @Res() res: Response,
+  ) {
+    const body = await this.paymentTransactionService.exportAdminXlsx(query);
+    const date = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', XLSX_MIME_TYPE);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="transactions-${date}.xlsx"`,
+    );
+    res.send(body);
   }
 
   @Get(':id')

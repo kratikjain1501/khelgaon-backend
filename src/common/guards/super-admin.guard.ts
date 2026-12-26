@@ -5,7 +5,11 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { hasAnyRole } from '../constants/permissions.constants';
+import {
+  hasAnyRole,
+  hasPermission,
+  PERMISSIONS,
+} from '../constants/permissions.constants';
 import { SUPER_ADMIN_ROLE } from '../constants/role.constants';
 import type { JwtPayload } from '../types/jwt-payload.type';
 
@@ -19,7 +23,17 @@ export class SuperAdminGuard implements CanActivate {
       throw new UnauthorizedException('Missing access token');
     }
 
-    if (!hasAnyRole(user.roles, [SUPER_ADMIN_ROLE])) {
+    if (hasAnyRole(user.roles, [SUPER_ADMIN_ROLE])) {
+      return true;
+    }
+
+    const hasFullAdminPermissions =
+      hasPermission(user.permissions, PERMISSIONS.ROLES_MANAGE) &&
+      hasPermission(user.permissions, PERMISSIONS.USERS_MANAGE) &&
+      hasPermission(user.permissions, PERMISSIONS.ENROLLMENTS_MANAGE) &&
+      hasPermission(user.permissions, PERMISSIONS.PAYMENTS_MANAGE);
+
+    if (!hasFullAdminPermissions) {
       throw new ForbiddenException('Super Admin access required');
     }
 

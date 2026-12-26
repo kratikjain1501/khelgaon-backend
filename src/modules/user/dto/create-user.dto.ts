@@ -6,8 +6,10 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUrl,
   Length,
   Matches,
+  MaxLength,
   Min,
 } from 'class-validator';
 import {
@@ -64,4 +66,14 @@ export class CreateUserDto extends AuditCreateFieldsDto {
   @IsInt()
   @IsIn([0, 1])
   feeConcession?: number;
+
+  @ApiPropertyOptional({
+    description: 'Coach profile photo URL from POST /media/upload',
+  })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(2048)
+  @IsUrl({ require_protocol: true })
+  photoUrl?: string;
 }

@@ -27,6 +27,10 @@ import {
 import { DatabaseService } from '../../database/database.service';
 import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
 import {
+  buildXlsxBuffer,
+  type SpreadsheetColumn,
+} from '../../common/utils/spreadsheet-export.util';
+import {
   AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE,
   alreadyEnrolledInSportMessage,
   ENROLLMENT_CHECKOUT_TOKEN_TYPE,
@@ -1448,6 +1452,12 @@ export class EnrollmentService {
       checkoutSuperAdminActor?: boolean;
     },
   ): Promise<PublicEnrollmentPersistContext> {
+    if (dto.acceptedTerms !== true) {
+      throw new BadRequestException(
+        'You must accept the terms and conditions',
+      );
+    }
+
     const jwtSuperAdmin = this.isSuperAdminActor(actingUser);
     const privilegedFeesFromCheckout =
       options?.fromPaidCheckout === true &&
@@ -2106,6 +2116,7 @@ export class EnrollmentService {
       dto.adminDiscountAmount !== null
         ? { adminDiscountAmount: dto.adminDiscountAmount }
         : {}),
+      acceptedTerms: true,
     };
   }
 
@@ -2272,6 +2283,7 @@ export class EnrollmentService {
         typeof raw.photoUrl === 'string' && raw.photoUrl.trim()
           ? raw.photoUrl.trim()
           : undefined,
+      acceptedTerms: raw.acceptedTerms === true,
     };
   }
 
@@ -2743,6 +2755,37 @@ export class EnrollmentService {
       data: records.map((record) => this.mapEnrollmentRecord(record)),
       meta: buildPaginatedMeta(query.page, query.limit, total),
     };
+  }
+
+  async exportAdminXlsx(
+    query: ListEnrollmentsQueryDto,
+    actingUser?: JwtPayload,
+  ) {
+    const { data } = await this.findAllAdmin(
+      { ...query, page: 1, limit: 10_000 },
+      actingUser,
+    );
+
+    type ExportRow = (typeof data)[number];
+    const columns: SpreadsheetColumn<ExportRow>[] = [
+      { header: 'Enrollment ID', value: (row) => row.enrollmentId },
+      { header: 'Student Name', value: (row) => row.studentName },
+      { header: 'Aadhar', value: (row) => row.aadharNo },
+      { header: 'Mobile', value: (row) => row.mobileNo },
+      { header: 'Father Name', value: (row) => row.fatherName },
+      { header: 'Sport', value: (row) => row.sportsName },
+      { header: 'Category', value: (row) => row.categoryName },
+      { header: 'Period', value: (row) => row.periodName },
+      { header: 'Registration Date', value: (row) => row.registrationDate },
+      { header: 'Start Date', value: (row) => row.startDate },
+      { header: 'End Date', value: (row) => row.endDate },
+      { header: 'Total Fee', value: (row) => row.totalFee },
+      { header: 'Transaction Status', value: (row) => row.transactionStatus },
+      { header: 'Transaction ID', value: (row) => row.transactionId },
+      { header: 'Status', value: (row) => (row.isActive === 1 ? 'Active' : 'Inactive') },
+    ];
+
+    return buildXlsxBuffer(data, columns, 'Enrollments');
   }
 
   async findOne(id: number) {

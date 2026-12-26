@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  Equals,
   IsDateString,
   IsInt,
   IsNotEmpty,
@@ -200,4 +201,13 @@ export class PublicCreateEnrollmentDto {
   @IsString()
   @MaxLength(2048)
   photoUrl?: string;
+
+  @ApiProperty({
+    description: 'User must accept Khelgaon terms and conditions',
+    example: true,
+  })
+  @Equals(true, {
+    message: 'You must accept the terms and conditions',
+  })
+  acceptedTerms: boolean;
 }

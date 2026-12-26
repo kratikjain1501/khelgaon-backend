@@ -17,7 +17,7 @@ import {
   type AdminMediaUploadPurpose,
 } from '../../common/constants/media-upload.constants';
 import { PERMISSIONS } from '../../common/constants/permissions.constants';
-import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { RequireAnyPermissions } from '../../common/decorators/require-any-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { MediaService } from './media.service';
@@ -35,7 +35,10 @@ export class MediaController {
   @Post('upload')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermissions(PERMISSIONS.MASTER_DATA_MANAGE)
+  @RequireAnyPermissions(
+    PERMISSIONS.MASTER_DATA_MANAGE,
+    PERMISSIONS.USERS_MANAGE,
+  )
   @UseInterceptors(FileInterceptor('file', uploadInterceptorOptions))
   @ApiConsumes('multipart/form-data')
   @ApiBody({

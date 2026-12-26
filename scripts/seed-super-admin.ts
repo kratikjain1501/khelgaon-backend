@@ -3,14 +3,8 @@ import bcrypt from 'bcrypt';
 import { and, eq, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import {
-  COACH_ROLE,
-  EXTERNAL_USER_ROLE,
-  MEMBER_FAMILY_MEMBER_ROLE,
-  MEMBER_ROLE,
-  STUDENT_ROLE,
-  SUPER_ADMIN_ROLE,
-} from '../src/common/constants/role.constants';
+import { SUPER_ADMIN_ROLE } from '../src/common/constants/role.constants';
+import { ensureSystemRoles } from '../src/database/ensure-system-roles';
 import { generatePublicProfileId } from '../src/common/utils/public-profile-id.util';
 import { role, user, userRole } from '../src/database/schema';
 const SUPER_ADMIN_USERNAME =
@@ -61,36 +55,6 @@ async function ensureSuperAdminUserRole(
   );
 }
 
-async function ensureRole(
-  db: ReturnType<typeof drizzle>,
-  roleName: string,
-  now: Date,
-) {
-  let [existingRole] = await db
-    .select()
-    .from(role)
-    .where(eq(role.roleName, roleName))
-    .limit(1);
-
-  if (!existingRole) {
-    [existingRole] = await db
-      .insert(role)
-      .values({
-        roleName,
-        isActive: 1,
-        createdOn: now,
-        modifiedOn: now,
-      })
-      .returning();
-
-    console.log(`Created role: ${existingRole.roleName} (id: ${existingRole.roleId})`);
-  } else {
-    console.log(`Role already exists: ${existingRole.roleName} (id: ${existingRole.roleId})`);
-  }
-
-  return existingRole;
-}
-
 async function seedSuperAdmin() {
   const connectionString = process.env.DATABASE_URL;
 
@@ -104,12 +68,17 @@ async function seedSuperAdmin() {
   try {
     const now = new Date();
 
-    const adminRole = await ensureRole(db, SUPER_ADMIN_ROLE, now);
-    await ensureRole(db, COACH_ROLE, now);
-    await ensureRole(db, STUDENT_ROLE, now);
-    await ensureRole(db, MEMBER_ROLE, now);
-    await ensureRole(db, MEMBER_FAMILY_MEMBER_ROLE, now);
-    await ensureRole(db, EXTERNAL_USER_ROLE, now);
+    await ensureSystemRoles(db);
+
+    const [adminRole] = await db
+      .select()
+      .from(role)
+      .where(eq(role.roleName, SUPER_ADMIN_ROLE))
+      .limit(1);
+
+    if (!adminRole) {
+      throw new Error('Super Admin role missing after ensureSystemRoles');
+    }
 
     const [existingUser] = await db
       .select()

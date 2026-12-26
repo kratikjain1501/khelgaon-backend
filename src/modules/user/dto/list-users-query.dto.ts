@@ -39,6 +39,13 @@ export class ListUsersQueryDto {
   @IsIn(USER_STATUS_FILTERS)
   status?: UserStatusFilter = 'all';
 
+  @ApiPropertyOptional({ description: 'Filter by user.roleId' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  roleId?: number;
+
   @ApiPropertyOptional({ default: 1, minimum: 1 })
   @IsOptional()
   @Type(() => Number)

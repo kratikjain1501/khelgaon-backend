@@ -10,6 +10,7 @@ import { UserModule } from '../user/user.module';
 import { UserDetailModule } from '../user-detail/user-detail.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { EnrollmentController } from './enrollment.controller';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { EnrollmentService } from './enrollment.service';
 
 @Module({
@@ -34,7 +35,7 @@ import { EnrollmentService } from './enrollment.service';
     SportsSubCategoryModule,
   ],
   controllers: [EnrollmentController],
-  providers: [EnrollmentService],
+  providers: [EnrollmentService, SuperAdminGuard],
   exports: [EnrollmentService],
 })
 export class EnrollmentModule {}

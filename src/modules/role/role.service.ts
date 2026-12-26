@@ -7,11 +7,11 @@ import {
 import { and, eq, ne } from 'drizzle-orm';
 import { DatabaseService } from '../../database/database.service';
 import { throwIfDeleteBlockedByReference } from '../../common/utils/database-delete.util';
+import { INITIAL_PHASE_LOCK_MASTER_DATA } from '../../common/constants/initial-phase.constants';
+import { isSystemSeededRole } from '../../common/constants/role.constants';
 import { role } from '../../database/schema';
 import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
-
-const SUPER_ADMIN_ROLE = 'Super Admin';
 
 @Injectable()
 export class RoleService {
@@ -40,6 +40,12 @@ export class RoleService {
   }
 
   async create(dto: CreateRoleDto) {
+    if (INITIAL_PHASE_LOCK_MASTER_DATA) {
+      throw new BadRequestException(
+        'New roles cannot be added during the initial phase.',
+      );
+    }
+
     const normalizedName = this.normalizeRoleName(dto.roleName);
     await this.ensureUniqueRoleName(normalizedName);
 
@@ -90,8 +96,13 @@ export class RoleService {
     if (dto.roleName !== undefined) {
       const normalizedName = this.normalizeRoleName(dto.roleName);
 
-      if (current.roleName === SUPER_ADMIN_ROLE && normalizedName !== SUPER_ADMIN_ROLE) {
-        throw new BadRequestException('Super Admin role name cannot be changed');
+      if (
+        isSystemSeededRole(current.roleName) &&
+        normalizedName !== current.roleName
+      ) {
+        throw new BadRequestException(
+          'System role names cannot be changed',
+        );
       }
 
       await this.ensureUniqueRoleName(normalizedName, id);
@@ -116,10 +127,16 @@ export class RoleService {
   }
 
   async remove(id: number, _deletedBy?: number) {
+    if (INITIAL_PHASE_LOCK_MASTER_DATA) {
+      throw new BadRequestException(
+        'Roles cannot be deleted during the initial phase.',
+      );
+    }
+
     const current = await this.findOne(id);
 
-    if (current.roleName === SUPER_ADMIN_ROLE) {
-      throw new BadRequestException('Super Admin role cannot be deleted');
+    if (isSystemSeededRole(current.roleName)) {
+      throw new BadRequestException('System roles cannot be deleted');
     }
 
     try {

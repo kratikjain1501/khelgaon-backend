@@ -1,12 +1,42 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, count, desc, eq, ilike } from 'drizzle-orm';
+import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
+import {
+  buildXlsxBuffer,
+  type SpreadsheetColumn,
+} from '../../common/utils/spreadsheet-export.util';
 import { assertNoReferences } from '../../common/utils/reference-guard.util';
 import { DatabaseService } from '../../database/database.service';
-import { bookings, enrollment, paymentTransaction } from '../../database/schema';
+import {
+  bookings,
+  enrollment,
+  paymentTransaction,
+  sports,
+  user,
+} from '../../database/schema';
 import { SportsService } from '../sports/sports.service';
 import { UserService } from '../user/user.service';
 import { CreatePaymentTransactionDto } from './dto/create-payment-transaction.dto';
+import { ListPaymentTransactionsQueryDto } from './dto/list-payment-transactions-query.dto';
 import { UpdatePaymentTransactionDto } from './dto/update-payment-transaction.dto';
+
+export const PAYMENT_TRANSACTION_EXPORT_MAX_ROWS = 10_000;
+
+export type AdminPaymentTransactionRow = {
+  transactionId: number;
+  transDate: string | null;
+  createdOn: string | null;
+  amount: string | null;
+  status: string;
+  gatewayOrderId: string | null;
+  userId: number;
+  userName: string;
+  mobileNo: string;
+  sportsId: number | null;
+  sportsName: string | null;
+  enrollmentId: number | null;
+  bookingId: number | null;
+};
 
 @Injectable()
 export class PaymentTransactionService {
@@ -40,11 +70,174 @@ export class PaymentTransactionService {
     return created;
   }
 
-  async findAll() {
-    return this.databaseService.db
-      .select()
+  private buildAdminListConditions(query: ListPaymentTransactionsQueryDto) {
+    const conditions = [eq(paymentTransaction.isDeleted, 0)];
+
+    if (query.sportsId != null) {
+      conditions.push(eq(paymentTransaction.sportsId, query.sportsId));
+    }
+
+    if (query.mobileNo?.trim()) {
+      conditions.push(ilike(user.mobileNo, `%${query.mobileNo.trim()}%`));
+    }
+
+    if (query.enrollmentId != null) {
+      conditions.push(eq(enrollment.enrollmentId, query.enrollmentId));
+    }
+
+    if (query.status) {
+      conditions.push(eq(paymentTransaction.status, query.status));
+    }
+
+    return and(...conditions);
+  }
+
+  async findAllAdmin(query: ListPaymentTransactionsQueryDto) {
+    const whereClause = this.buildAdminListConditions(query);
+    const offset = (query.page - 1) * query.limit;
+
+    const [countRow] = await this.databaseService.db
+      .select({ total: count() })
       .from(paymentTransaction)
-      .where(eq(paymentTransaction.isDeleted, 0));
+      .innerJoin(user, eq(paymentTransaction.userId, user.userId))
+      .leftJoin(
+        enrollment,
+        and(
+          eq(enrollment.transactionId, paymentTransaction.transactionId),
+          eq(enrollment.isDeleted, 0),
+        ),
+      )
+      .where(whereClause);
+
+    const total = Number(countRow?.total ?? 0);
+
+    const records = await this.databaseService.db
+      .select({
+        transactionId: paymentTransaction.transactionId,
+        transDate: paymentTransaction.transDate,
+        createdOn: paymentTransaction.createdOn,
+        amount: paymentTransaction.amount,
+        status: paymentTransaction.status,
+        gatewayOrderId: paymentTransaction.gatewayOrderId,
+        userId: paymentTransaction.userId,
+        userName: user.name,
+        mobileNo: user.mobileNo,
+        sportsId: paymentTransaction.sportsId,
+        sportsName: sports.sportsName,
+        enrollmentId: enrollment.enrollmentId,
+        bookingId: bookings.bookingId,
+      })
+      .from(paymentTransaction)
+      .innerJoin(user, eq(paymentTransaction.userId, user.userId))
+      .leftJoin(sports, eq(paymentTransaction.sportsId, sports.sportsId))
+      .leftJoin(
+        enrollment,
+        and(
+          eq(enrollment.transactionId, paymentTransaction.transactionId),
+          eq(enrollment.isDeleted, 0),
+        ),
+      )
+      .leftJoin(
+        bookings,
+        eq(bookings.transactionId, paymentTransaction.transactionId),
+      )
+      .where(whereClause)
+      .orderBy(desc(paymentTransaction.createdOn), desc(paymentTransaction.transactionId))
+      .limit(query.limit)
+      .offset(offset);
+
+    return {
+      data: records.map((record) => this.mapAdminRow(record)),
+      meta: buildPaginatedMeta(query.page, query.limit, total),
+    };
+  }
+
+  async exportAdminXlsx(query: ListPaymentTransactionsQueryDto) {
+    const whereClause = this.buildAdminListConditions(query);
+
+    const records = await this.databaseService.db
+      .select({
+        transactionId: paymentTransaction.transactionId,
+        transDate: paymentTransaction.transDate,
+        createdOn: paymentTransaction.createdOn,
+        amount: paymentTransaction.amount,
+        status: paymentTransaction.status,
+        gatewayOrderId: paymentTransaction.gatewayOrderId,
+        userId: paymentTransaction.userId,
+        userName: user.name,
+        mobileNo: user.mobileNo,
+        sportsId: paymentTransaction.sportsId,
+        sportsName: sports.sportsName,
+        enrollmentId: enrollment.enrollmentId,
+        bookingId: bookings.bookingId,
+      })
+      .from(paymentTransaction)
+      .innerJoin(user, eq(paymentTransaction.userId, user.userId))
+      .leftJoin(sports, eq(paymentTransaction.sportsId, sports.sportsId))
+      .leftJoin(
+        enrollment,
+        and(
+          eq(enrollment.transactionId, paymentTransaction.transactionId),
+          eq(enrollment.isDeleted, 0),
+        ),
+      )
+      .leftJoin(
+        bookings,
+        eq(bookings.transactionId, paymentTransaction.transactionId),
+      )
+      .where(whereClause)
+      .orderBy(desc(paymentTransaction.createdOn), desc(paymentTransaction.transactionId))
+      .limit(PAYMENT_TRANSACTION_EXPORT_MAX_ROWS);
+
+    const rows = records.map((record) => this.mapAdminRow(record));
+    const columns: SpreadsheetColumn<AdminPaymentTransactionRow>[] = [
+      { header: 'Transaction ID', value: (row) => row.transactionId },
+      { header: 'Date', value: (row) => row.transDate },
+      { header: 'Created On', value: (row) => row.createdOn },
+      { header: 'Amount (INR)', value: (row) => row.amount },
+      { header: 'Status', value: (row) => row.status },
+      { header: 'Gateway Order ID', value: (row) => row.gatewayOrderId },
+      { header: 'User ID', value: (row) => row.userId },
+      { header: 'Name', value: (row) => row.userName },
+      { header: 'Mobile', value: (row) => row.mobileNo },
+      { header: 'Sport', value: (row) => row.sportsName },
+      { header: 'Enrollment ID', value: (row) => row.enrollmentId },
+      { header: 'Booking ID', value: (row) => row.bookingId },
+    ];
+
+    return buildXlsxBuffer(rows, columns, 'Transactions');
+  }
+
+  private mapAdminRow(record: {
+    transactionId: number;
+    transDate: Date | null;
+    createdOn: Date | null;
+    amount: string | null;
+    status: string;
+    gatewayOrderId: string | null;
+    userId: number;
+    userName: string;
+    mobileNo: string;
+    sportsId: number | null;
+    sportsName: string | null;
+    enrollmentId: number | null;
+    bookingId: number | null;
+  }): AdminPaymentTransactionRow {
+    return {
+      transactionId: record.transactionId,
+      transDate: record.transDate?.toISOString() ?? null,
+      createdOn: record.createdOn?.toISOString() ?? null,
+      amount: record.amount,
+      status: record.status,
+      gatewayOrderId: record.gatewayOrderId,
+      userId: record.userId,
+      userName: record.userName,
+      mobileNo: record.mobileNo,
+      sportsId: record.sportsId,
+      sportsName: record.sportsName,
+      enrollmentId: record.enrollmentId,
+      bookingId: record.bookingId,
+    };
   }
 
   async findOne(id: number) {

@@ -9,17 +9,21 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '../../common/constants/permissions.constants';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { CreateUserDto } from './dto/create-user.dto';
 import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { XLSX_MIME_TYPE } from '../../common/utils/spreadsheet-export.util';
 import { UserService } from './user.service';
 
 @ApiTags('users')
@@ -40,6 +44,20 @@ export class UserController {
   @ApiOperation({ summary: 'List users with filters and pagination' })
   findAll(@Query() query: ListUsersQueryDto) {
     return this.userService.findAllAdmin(query);
+  }
+
+  @Get('export')
+  @UseGuards(SuperAdminGuard)
+  @ApiOperation({ summary: 'Export users as Excel (Super Admin)' })
+  async exportXlsx(@Query() query: ListUsersQueryDto, @Res() res: Response) {
+    const body = await this.userService.exportAdminXlsx(query);
+    const date = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', XLSX_MIME_TYPE);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="users-${date}.xlsx"`,
+    );
+    res.send(body);
   }
 
   @Get(':id')
