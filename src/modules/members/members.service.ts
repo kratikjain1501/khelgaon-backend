@@ -355,6 +355,14 @@ export class MembersService {
 
     await this.assertMemberExists(memberUserId);
 
+    const memberAccount = await this.getMemberSummary(memberUserId);
+
+    if (!memberAccount) {
+      throw new NotFoundException('Member account not found');
+    }
+
+    const householdMobileNo = memberAccount.mobileNo;
+
     const [existingAadharUser] = await this.databaseService.db
       .select({ userId: user.userId })
       .from(user)
@@ -393,7 +401,7 @@ export class MembersService {
       .values({
         memberUserId,
         aadharNo: dto.aadharNo,
-        mobileNo: dto.mobileNo,
+        mobileNo: householdMobileNo,
         name: dto.name.trim(),
         fatherName,
         relationshipLabel: dto.relationshipLabel?.trim() || null,
@@ -401,7 +409,7 @@ export class MembersService {
         pincode: dto.pincode ?? null,
         bloodGroup: dto.bloodGroup ?? null,
         dateOfBirth: dto.dateOfBirth ?? null,
-        emergencyNumber: dto.emergencyNumber ?? dto.mobileNo,
+        emergencyNumber: dto.emergencyNumber ?? householdMobileNo,
         photoUrl: dto.photoUrl ?? null,
         isActive: 1,
         createdBy: actingUser.sub,
@@ -451,8 +459,10 @@ export class MembersService {
       updates.fatherName = dto.fatherName.trim() || '—';
     }
 
-    if (dto.mobileNo !== undefined) {
-      updates.mobileNo = dto.mobileNo.trim();
+    const memberAccount = await this.getMemberSummary(record.memberUserId);
+
+    if (memberAccount) {
+      updates.mobileNo = memberAccount.mobileNo;
     }
 
     if (dto.address !== undefined) {

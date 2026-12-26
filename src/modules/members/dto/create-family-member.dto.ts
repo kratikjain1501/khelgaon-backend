@@ -29,14 +29,17 @@ export class CreateFamilyMemberDto {
   @Matches(AADHAR_NO_PATTERN, { message: AADHAR_NO_MESSAGE })
   aadharNo: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: '9876543210',
-    description: 'Usually the member’s contact mobile',
+    description:
+      'Ignored — household mobile is always taken from the member account',
+    deprecated: true,
   })
+  @IsOptional()
   @TrimString()
   @IsString()
   @Matches(MOBILE_NO_PATTERN, { message: MOBILE_NO_MESSAGE })
-  mobileNo: string;
+  mobileNo?: string;
 
   @ApiProperty({ example: 'Rahul Sharma' })
   @TrimString()

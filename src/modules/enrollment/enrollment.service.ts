@@ -2786,6 +2786,16 @@ export class EnrollmentService {
       .orderBy(desc(enrollmentPaymentLedger.paidAt));
   }
 
+  private async assertEnrollmentUserAccountActive(userId: number) {
+    const enrolledUser = await this.userService.findOne(userId);
+
+    if (enrolledUser.isActive !== 1) {
+      throw new BadRequestException(
+        'Activate the student user account before activating or extending this enrollment.',
+      );
+    }
+  }
+
   async extendEndDate(
     id: number,
     dto: ExtendEnrollmentEndDateDto,
@@ -2795,6 +2805,7 @@ export class EnrollmentService {
     await this.assertCoachCanMutateEnrollment(id, actingUser);
 
     const record = await this.findOne(id);
+    await this.assertEnrollmentUserAccountActive(record.userId);
 
     let resolvedEndDate = dto.endDate?.trim();
 
@@ -2893,6 +2904,8 @@ export class EnrollmentService {
       throw new BadRequestException('Enrollment is already active');
     }
 
+    await this.assertEnrollmentUserAccountActive(record.userId);
+
     await this.databaseService.db
       .update(enrollment)
       .set({
@@ -2971,10 +2984,16 @@ export class EnrollmentService {
   }
 
   async update(id: number, dto: UpdateEnrollmentDto) {
-    await this.findOne(id);
+    const record = await this.findOne(id);
 
     if (dto.userId !== undefined) {
       await this.userService.findOne(dto.userId);
+    }
+
+    const targetUserId = dto.userId ?? record.userId;
+
+    if (dto.isActive === 1 && record.isActive !== 1) {
+      await this.assertEnrollmentUserAccountActive(targetUserId);
     }
 
     const [updated] = await this.databaseService.db

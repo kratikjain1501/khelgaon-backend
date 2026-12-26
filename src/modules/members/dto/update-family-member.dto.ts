@@ -11,8 +11,6 @@ import {
 import {
   EMERGENCY_NO_MESSAGE,
   EMERGENCY_NO_PATTERN,
-  MOBILE_NO_MESSAGE,
-  MOBILE_NO_PATTERN,
   PINCODE_MESSAGE,
   PINCODE_PATTERN,
   VALIDATION,
@@ -41,12 +39,6 @@ export class UpdateFamilyMemberDto {
   @MaxLength(40)
   relationshipLabel?: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @TrimString()
-  @IsString()
-  @Matches(MOBILE_NO_PATTERN, { message: MOBILE_NO_MESSAGE })
-  mobileNo?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -526,16 +526,72 @@ export class UserService {
       throw new BadRequestException('User is already active');
     }
 
+    const now = new Date();
+
     await this.databaseService.db
       .update(user)
       .set({
         isActive: 1,
         modifiedBy: modifiedBy ?? null,
-        modifiedOn: new Date(),
+        modifiedOn: now,
       })
       .where(eq(user.userId, id));
 
+    const inactiveEnrollments = await this.databaseService.db
+      .select({
+        enrollmentId: enrollment.enrollmentId,
+        remarks: enrollment.remarks,
+        endDate: enrollment.endDate,
+        isActive: enrollment.isActive,
+      })
+      .from(enrollment)
+      .where(
+        and(
+          eq(enrollment.userId, id),
+          eq(enrollment.isDeleted, 0),
+          eq(enrollment.isActive, 0),
+        ),
+      );
+
+    for (const row of inactiveEnrollments) {
+      const remarks = this.appendEnrollmentUserLifecycleRemarks(
+        row.remarks,
+        'User account re-activated',
+      );
+
+      await this.databaseService.db
+        .update(enrollment)
+        .set({
+          isActive: 1,
+          remarks,
+          modifiedBy: modifiedBy ?? null,
+          modifiedOn: now,
+        })
+        .where(eq(enrollment.enrollmentId, row.enrollmentId));
+
+      await this.databaseService.db.insert(enrollmentActionLog).values({
+        enrollmentId: row.enrollmentId,
+        actionType: 'activate',
+        reason: 'User account re-activated',
+        performedBy: modifiedBy ?? null,
+        previousEndDate: row.endDate,
+        newEndDate: row.endDate,
+        previousIsActive: row.isActive,
+        newIsActive: 1,
+        performedOn: now,
+      });
+    }
+
     return this.getAdminUserById(id);
+  }
+
+  private appendEnrollmentUserLifecycleRemarks(
+    existing: string | null | undefined,
+    note: string,
+  ) {
+    const trimmed = existing?.trim();
+
+    return trimmed?.length ? `${trimmed} | ${note}` : note;
   }
 
   async deactivate(id: number, modifiedBy?: number) {
@@ -575,10 +631,10 @@ export class UserService {
       );
 
     for (const row of activeEnrollments) {
-      const remarks =
-        row.remarks?.trim().length
-          ? `${row.remarks.trim()} | User deactivated (account inactive)`
-          : 'User deactivated (account inactive)';
+      const remarks = this.appendEnrollmentUserLifecycleRemarks(
+        row.remarks,
+        'User deactivated (account inactive)',
+      );
 
       await this.databaseService.db
         .update(enrollment)
