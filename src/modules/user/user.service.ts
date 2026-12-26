@@ -673,6 +673,7 @@ export class UserService {
         dateOfBirth: userDetail.dateOfBirth,
         emergencyNumber: userDetail.emergencyNumber,
         occupation: userDetail.occupation,
+        photoUrl: userDetail.photoUrl,
       })
       .from(user)
       .leftJoin(userDetail, eq(userDetail.userId, user.userId))
@@ -708,6 +709,8 @@ export class UserService {
         dateOfBirth: existingUser.dateOfBirth ?? null,
         emergencyNumber: existingUser.emergencyNumber ?? null,
         occupation: existingUser.occupation ?? null,
+        photoUrl: existingUser.photoUrl?.trim() || null,
+        hasProfilePhoto: Boolean(existingUser.photoUrl?.trim()),
       },
     };
   }

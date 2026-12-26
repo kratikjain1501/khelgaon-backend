@@ -9,6 +9,7 @@ import {
   IsString,
   Length,
   Matches,
+  MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -189,4 +190,14 @@ export class PublicCreateEnrollmentDto {
   @IsInt()
   @Min(VALIDATION.POSITIVE_ID.MIN)
   selectedFamilyMemberId?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Cloudinary URL from POST /media/upload/student-profile (required for first-time enrollment)',
+  })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(2048)
+  photoUrl?: string;
 }

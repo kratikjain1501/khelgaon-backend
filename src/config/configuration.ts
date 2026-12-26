@@ -5,6 +5,9 @@ export default () => ({
   /** Absolute URL or site-relative path (e.g. /images/default-avatar.svg) */
   defaultProfilePhotoUrl:
     process.env.DEFAULT_PROFILE_PHOTO_URL?.trim() || '/images/default-avatar.svg',
+  cloudinary: {
+    url: process.env.CLOUDINARY_URL?.trim() || '',
+  },
   database: {
     url: process.env.DATABASE_URL,
   },

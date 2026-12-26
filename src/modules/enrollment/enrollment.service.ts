@@ -1554,12 +1554,43 @@ export class EnrollmentService {
       );
     }
 
+    if (!options?.fromPaidCheckout) {
+      await this.assertStudentProfilePhotoIfNeeded(existingUser, dto);
+    }
+
     return {
       feeQuote,
       existingUser,
       resolvedSlotId,
       isSuperAdminActor,
     };
+  }
+
+  private async assertStudentProfilePhotoIfNeeded(
+    existingUser: typeof user.$inferSelect | null,
+    dto: PublicCreateEnrollmentDto,
+  ) {
+    if (dto.renewEnrollmentId != null) {
+      return;
+    }
+
+    if (dto.photoUrl?.trim()) {
+      return;
+    }
+
+    if (existingUser) {
+      const detail = await this.userDetailService.findByUserId(
+        existingUser.userId,
+      );
+
+      if (detail?.photoUrl?.trim()) {
+        return;
+      }
+    }
+
+    throw new BadRequestException(
+      'Please upload a student photo before continuing. This is required only once per student.',
+    );
   }
 
   /** Fills only the profile fields that are still empty; existing details are never overwritten. */
@@ -1599,6 +1630,51 @@ export class EnrollmentService {
       dateOfBirth: detail?.dateOfBirth || dto.dateOfBirth,
       emergencyNumber: detail?.emergencyNumber || dto.emergencyNumber,
       occupation: detail?.occupation ?? null,
+    });
+  }
+
+  private async applyPhotoUrlIfMissing(
+    userId: number,
+    dto: PublicCreateEnrollmentDto,
+  ) {
+    const photoUrl = dto.photoUrl?.trim();
+
+    if (!photoUrl) {
+      return;
+    }
+
+    const detail = await this.userDetailService.findByUserId(userId);
+
+    if (detail?.photoUrl?.trim()) {
+      return;
+    }
+
+    const [account] = await this.databaseService.db
+      .select({
+        userId: user.userId,
+        name: user.name,
+        fatherName: user.fatherName,
+      })
+      .from(user)
+      .where(eq(user.userId, userId))
+      .limit(1);
+
+    if (!account) {
+      return;
+    }
+
+    await this.userDetailService.upsertForUser({
+      userId: account.userId,
+      name: detail?.name ?? account.name,
+      fatherName: detail?.fatherName ?? account.fatherName,
+      correspondenceAddress: detail?.correspondenceAddress ?? dto.address,
+      permanentAddress: detail?.permanentAddress ?? null,
+      bloodGroup: detail?.bloodGroup ?? dto.bloodGroup,
+      pincode: detail?.pincode ?? dto.pincode,
+      dateOfBirth: detail?.dateOfBirth ?? dto.dateOfBirth,
+      emergencyNumber: detail?.emergencyNumber ?? dto.emergencyNumber,
+      occupation: detail?.occupation ?? null,
+      photoUrl,
     });
   }
 
@@ -1655,9 +1731,11 @@ export class EnrollmentService {
         dateOfBirth: dto.dateOfBirth,
         emergencyNumber: dto.emergencyNumber,
         occupation: null,
+        ...(dto.photoUrl?.trim() ? { photoUrl: dto.photoUrl.trim() } : {}),
       });
     } else {
       await this.completeMissingProfileDetails(enrolledUser, dto);
+      await this.applyPhotoUrlIfMissing(enrolledUser.userId, dto);
     }
 
     const studentRoleId = await this.getStudentRoleId();
@@ -2190,6 +2268,10 @@ export class EnrollmentService {
         raw.selectedFamilyMemberId === undefined
           ? undefined
           : Number(raw.selectedFamilyMemberId),
+      photoUrl:
+        typeof raw.photoUrl === 'string' && raw.photoUrl.trim()
+          ? raw.photoUrl.trim()
+          : undefined,
     };
   }
 

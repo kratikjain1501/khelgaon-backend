@@ -14,6 +14,7 @@ import { FeesModule } from './modules/fees/fees.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { HealthModule } from './modules/health/health.module';
 import { IdCardsModule } from './modules/id-cards/id-cards.module';
+import { MediaModule } from './modules/media/media.module';
 import { MembersModule } from './modules/members/members.module';
 import { PublicProfileModule } from './modules/public-profile/public-profile.module';
 import { PaymentTransactionModule } from './modules/payment-transaction/payment-transaction.module';
@@ -54,6 +55,7 @@ import { WorkflowActionModule } from './modules/workflow-action/workflow-action.
     WorkflowActionModule,
     IdCardsModule,
     MembersModule,
+    MediaModule,
     PublicProfileModule,
     SiteContentModule,
   ],
