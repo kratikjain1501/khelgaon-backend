@@ -2,12 +2,17 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsDateString,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
   Max,
   Min,
 } from 'class-validator';
+
+export const BOOKING_PAYMENT_STATUS_FILTER_VALUES = ['Pending', 'Paid'] as const;
+export type BookingPaymentStatusFilter =
+  (typeof BOOKING_PAYMENT_STATUS_FILTER_VALUES)[number];
 import { TrimString } from '../../../../common/decorators/trim-string.decorator';
 
 export class ListBookingsQueryDto {
@@ -22,6 +27,12 @@ export class ListBookingsQueryDto {
   @TrimString()
   @IsString()
   aadharNo?: string;
+
+  @ApiPropertyOptional({ example: '8302207268' })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  mobileNo?: string;
 
   @ApiPropertyOptional({ example: 1 })
   @IsOptional()
@@ -48,6 +59,13 @@ export class ListBookingsQueryDto {
   @Type(() => Number)
   @IsInt()
   status?: number;
+
+  @ApiPropertyOptional({ enum: BOOKING_PAYMENT_STATUS_FILTER_VALUES })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @IsIn([...BOOKING_PAYMENT_STATUS_FILTER_VALUES])
+  transactionStatus?: BookingPaymentStatusFilter;
 
   @ApiPropertyOptional({ default: 1, minimum: 1 })
   @IsOptional()

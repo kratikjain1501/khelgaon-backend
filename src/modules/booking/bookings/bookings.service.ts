@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -12,11 +13,18 @@ import { and, count, desc, eq, gte, ilike, inArray, isNull, lte, or } from 'driz
 import { DatabaseService } from '../../../database/database.service';
 import { buildPaginatedMeta } from '../../../common/types/paginated-response.type';
 import {
+  BOOKING_ADMIN_CANNOT_CANCEL_MESSAGE,
+  BOOKING_ALREADY_CANCELLED_MESSAGE,
   BOOKING_ALREADY_REJECTED_MESSAGE,
   BOOKING_CHECKOUT_TOKEN_TYPE,
   BOOKING_DATE_PAST_MESSAGE,
+  BOOKING_FEE_LOCKED_MESSAGE,
+  BOOKING_NOT_OWNED_MESSAGE,
   BOOKING_NOT_RESCHEDULABLE_MESSAGE,
+  BOOKING_CANCEL_AFTER_PAYMENT_MESSAGE,
+  BOOKING_CANNOT_REJECT_MESSAGE,
   BOOKING_NOT_PENDING_MESSAGE,
+  BOOKING_PAYMENT_COMPLETED_ADMIN_MESSAGE,
   SLOT_NOT_AVAILABLE_MESSAGE,
   SLOT_TIME_PASSED_MESSAGE,
 } from '../../../common/constants/booking.constants';
@@ -66,6 +74,7 @@ import { CompleteBookingAfterPaymentDto } from './dto/complete-booking-after-pay
 import { BookingSlotService } from '../slot/booking-slot.service';
 import { BookingSportService } from '../sport/booking-sport.service';
 import { BookingSportSubCategoryService } from '../sub-category/booking-sport-sub-category.service';
+import { CancelMyBookingDto } from './dto/cancel-my-booking.dto';
 import { ApproveBookingDto } from './dto/approve-booking.dto';
 import { CalculateBookingFeesDto } from './dto/calculate-booking-fees.dto';
 import { CheckSlotAvailabilityDto } from './dto/check-slot-availability.dto';
@@ -1298,6 +1307,10 @@ export class BookingsService {
       conditions.push(ilike(user.aadharNo, `%${query.aadharNo.trim()}%`));
     }
 
+    if (query.mobileNo?.trim()) {
+      conditions.push(ilike(bookings.mobileNo, `%${query.mobileNo.trim()}%`));
+    }
+
     if (query.sportsId !== undefined) {
       conditions.push(eq(bookings.sportsId, query.sportsId));
     }
@@ -1312,6 +1325,10 @@ export class BookingsService {
 
     if (query.status !== undefined) {
       conditions.push(eq(bookings.status, query.status));
+    }
+
+    if (query.transactionStatus) {
+      conditions.push(eq(bookings.transactionStatus, query.transactionStatus));
     }
 
     const whereClause = and(...conditions);
@@ -1407,6 +1424,16 @@ export class BookingsService {
     return records.map((record) => this.mapBookingRecord(record));
   }
 
+  private isBookingPaid(transactionStatus: string | null | undefined) {
+    return transactionStatus === 'Paid';
+  }
+
+  private assertBookingPaymentNotComplete(transactionStatus: string | null) {
+    if (this.isBookingPaid(transactionStatus)) {
+      throw new BadRequestException(BOOKING_PAYMENT_COMPLETED_ADMIN_MESSAGE);
+    }
+  }
+
   private async assertPendingForReview(status: number) {
     const forwardForApprovalId = await this.workflowActionService.resolveActionId(
       WORKFLOW_ACTION_NAMES.FORWARD_FOR_APPROVAL,
@@ -1428,14 +1455,77 @@ export class BookingsService {
     }
   }
 
-  private async assertNotRejected(status: number) {
-    const rejectedId = await this.workflowActionService.resolveActionId(
-      WORKFLOW_ACTION_NAMES.REJECTED,
-    );
+  private async assertNotTerminalBooking(status: number) {
+    const { rejectedId, cancelledId } =
+      await this.workflowActionService.resolveBookingWorkflowActionIds();
 
     if (status === rejectedId) {
       throw new BadRequestException(BOOKING_ALREADY_REJECTED_MESSAGE);
     }
+
+    if (status === cancelledId) {
+      throw new BadRequestException(BOOKING_ALREADY_CANCELLED_MESSAGE);
+    }
+  }
+
+  private async assertRejectable(
+    status: number,
+    transactionStatus: string | null,
+  ) {
+    this.assertBookingPaymentNotComplete(transactionStatus);
+    await this.assertNotTerminalBooking(status);
+
+    const { forwardForApprovalId, approvedId } =
+      await this.workflowActionService.resolveBookingWorkflowActionIds();
+
+    if (status !== forwardForApprovalId && status !== approvedId) {
+      throw new BadRequestException(BOOKING_CANNOT_REJECT_MESSAGE);
+    }
+  }
+
+  async cancelByUser(
+    bookingId: number,
+    mobileNo: string,
+    dto: CancelMyBookingDto = {},
+  ) {
+    const current = await this.findOne(bookingId);
+
+    if (current.mobileNo !== mobileNo) {
+      throw new ForbiddenException(BOOKING_NOT_OWNED_MESSAGE);
+    }
+
+    if (this.isBookingPaid(current.transactionStatus)) {
+      throw new BadRequestException(BOOKING_CANCEL_AFTER_PAYMENT_MESSAGE);
+    }
+
+    await this.assertNotTerminalBooking(current.status);
+
+    const cancelledId = await this.workflowActionService.resolveActionId(
+      WORKFLOW_ACTION_NAMES.CANCELLED,
+    );
+
+    const now = new Date();
+    const userNote = dto.reason?.trim();
+    const remarks = userNote ?? undefined;
+
+    await this.databaseService.db
+      .update(bookings)
+      .set({
+        status: cancelledId,
+        ...(remarks !== undefined && { remarks }),
+        modifiedOn: now,
+      })
+      .where(eq(bookings.bookingId, bookingId));
+
+    await this.recordWorkflow(
+      bookingId,
+      current.userId,
+      current.sportsId,
+      cancelledId,
+      now,
+    );
+
+    return this.getAdminBookingById(bookingId);
   }
 
   async approve(id: number, dto: ApproveBookingDto, modifiedBy?: number) {
@@ -1481,7 +1571,7 @@ export class BookingsService {
 
   async reject(id: number, dto: RejectBookingDto, modifiedBy?: number) {
     const current = await this.findOne(id);
-    await this.assertPendingForReview(current.status);
+    await this.assertRejectable(current.status, current.transactionStatus);
 
     const rejectedId = await this.workflowActionService.resolveActionId(
       WORKFLOW_ACTION_NAMES.REJECTED,
@@ -1515,6 +1605,7 @@ export class BookingsService {
     modifiedBy?: number,
   ) {
     const current = await this.findOne(id);
+    await this.assertNotTerminalBooking(current.status);
     await this.assertReschedulable(current.status);
 
     await this.validateBookingSlot(
@@ -1566,7 +1657,8 @@ export class BookingsService {
 
   async updateFee(id: number, dto: UpdateBookingFeeDto, modifiedBy?: number) {
     const current = await this.findOne(id);
-    await this.assertNotRejected(current.status);
+    await this.assertPendingForReview(current.status);
+    this.assertBookingPaymentNotComplete(current.transactionStatus);
 
     const now = new Date();
 
@@ -1621,30 +1713,7 @@ export class BookingsService {
     return updated;
   }
 
-  async remove(id: number, _deletedBy?: number) {
-    const current = await this.findOne(id);
-    const rejectedId = await this.workflowActionService.resolveActionId(
-      WORKFLOW_ACTION_NAMES.REJECTED,
-    );
-    const now = new Date();
-
-    const [deleted] = await this.databaseService.db
-      .update(bookings)
-      .set({
-        status: rejectedId,
-        modifiedOn: now,
-      })
-      .where(eq(bookings.bookingId, id))
-      .returning();
-
-    await this.recordWorkflow(
-      id,
-      current.userId,
-      current.sportsId,
-      rejectedId,
-      now,
-    );
-
-    return deleted;
+  async remove(_id: number, _deletedBy?: number) {
+    throw new ForbiddenException(BOOKING_ADMIN_CANNOT_CANCEL_MESSAGE);
   }
 }

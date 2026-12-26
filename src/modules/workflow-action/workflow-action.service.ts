@@ -161,6 +161,7 @@ export class WorkflowActionService {
       ),
       approvedId: await this.resolveActionId(WORKFLOW_ACTION_NAMES.APPROVED),
       rejectedId: await this.resolveActionId(WORKFLOW_ACTION_NAMES.REJECTED),
+      cancelledId: await this.resolveActionId(WORKFLOW_ACTION_NAMES.CANCELLED),
       rescheduledId: await this.resolveActionId(
         WORKFLOW_ACTION_NAMES.RESCHEDULED,
       ),

@@ -29,6 +29,7 @@ import { RejectBookingDto } from './dto/reject-booking.dto';
 import { RescheduleBookingDto } from './dto/reschedule-booking.dto';
 import { UpdateBookingDto } from './dto/update-booking.dto';
 import { UpdateBookingFeeDto } from './dto/update-booking-fee.dto';
+import { CancelMyBookingDto } from './dto/cancel-my-booking.dto';
 import { BookingsService } from './bookings.service';
 
 @ApiTags('bookings')
@@ -136,6 +137,25 @@ export class BookingsController {
     return this.bookingsService.findByMobileNo(req.user.mobileNo!);
   }
 
+  @Patch('my/:bookingId/cancel')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.ENROLLMENTS_READ_OWN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Cancel your slot booking request (any stage except already rejected)',
+  })
+  cancelMyBooking(
+    @Param('bookingId', ParseIntPipe) bookingId: number,
+    @Body() dto: CancelMyBookingDto,
+    @Req() req: { user: JwtPayload },
+  ) {
+    return this.bookingsService.cancelByUser(
+      bookingId,
+      req.user.mobileNo!,
+      dto,
+    );
+  }
+
   @Get()
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)
@@ -199,7 +219,10 @@ export class BookingsController {
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Update booking fee (admin)' })
+  @ApiOperation({
+    summary:
+      'Update booking fee before approval (admin; not allowed after payment)',
+  })
   updateFee(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateBookingFeeDto,
@@ -228,16 +251,10 @@ export class BookingsController {
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Soft delete a booking (admin)' })
-  @ApiQuery({ name: 'deletedBy', required: false, type: Number })
-  remove(
-    @Param('id', ParseIntPipe) id: number,
-    @Query('deletedBy', new ParseIntPipe({ optional: true })) deletedBy?: number,
-    @Req() req?: { user: JwtPayload },
-  ) {
-    return this.bookingsService.remove(
-      id,
-      deletedBy ?? req?.user?.sub,
-    );
+  @ApiOperation({
+    summary: 'Disabled — admins cannot cancel bookings (use reject before approval)',
+  })
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.bookingsService.remove(id);
   }
 }

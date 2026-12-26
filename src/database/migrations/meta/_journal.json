@@ -267,6 +267,13 @@
       "when": 1780126000000,
       "tag": "0037_site_content_additional_images",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1780127000000,
+      "tag": "0038_booking_cancelled_workflow_code",
+      "breakpoints": true
     }
   ]
 }
