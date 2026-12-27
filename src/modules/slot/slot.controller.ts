@@ -31,10 +31,13 @@ export class SlotController {
     @Query('sportsId', ParseIntPipe) sportsId: number,
     @Query('categoryId', new ParseIntPipe({ optional: true }))
     categoryId?: number,
+    @Query('excludeEnrollmentId', new ParseIntPipe({ optional: true }))
+    excludeEnrollmentId?: number,
   ) {
     return this.slotService.findActiveForEnrollment(
       sportsId,
       categoryId ?? null,
+      excludeEnrollmentId !== undefined ? { excludeEnrollmentId } : undefined,
     );
   }
 

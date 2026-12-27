@@ -6,6 +6,10 @@ import {
 import { and, eq, isNull, or } from 'drizzle-orm';
 import { DatabaseService } from '../../database/database.service';
 import { throwIfDeleteBlockedByReference } from '../../common/utils/database-delete.util';
+import {
+  countOccupyingEnrollmentsBySlot,
+  slotHasEnrollmentCapacity,
+} from '../../common/utils/enrollment-slot-capacity.util';
 import { slot, sports, sportsSubCategory } from '../../database/schema';
 import { SportsService } from '../sports/sports.service';
 import { SportsSubCategoryService } from '../sports-sub-category/sports-sub-category.service';
@@ -93,8 +97,12 @@ export class SlotService {
     return this.findOne(created.slotId);
   }
 
-  async findActiveForEnrollment(sportsId: number, categoryId?: number | null) {
-    await this.sportsService.findOne(sportsId);
+  async findActiveForEnrollment(
+    sportsId: number,
+    categoryId?: number | null,
+    options?: { excludeEnrollmentId?: number },
+  ) {
+    const sport = await this.sportsService.findOne(sportsId);
 
     const conditions = [
       eq(slot.sportsId, sportsId),
@@ -108,9 +116,34 @@ export class SlotService {
       );
     }
 
-    return this.buildSlotQuery()
+    const slots = await this.buildSlotQuery()
       .where(and(...conditions))
       .orderBy(slot.slotId);
+
+    if (slots.length === 0) {
+      return { slots: [], configuredSlotCount: 0, sportCapacity: sport.capacity };
+    }
+
+    const occupancy = await countOccupyingEnrollmentsBySlot(
+      this.databaseService.db,
+      slots.map((record) => record.slotId),
+      options?.excludeEnrollmentId !== undefined
+        ? { excludeEnrollmentId: options.excludeEnrollmentId }
+        : undefined,
+    );
+
+    const available = slots.filter((record) =>
+      slotHasEnrollmentCapacity(
+        occupancy.get(record.slotId) ?? 0,
+        sport.capacity,
+      ),
+    );
+
+    return {
+      slots: available,
+      configuredSlotCount: slots.length,
+      sportCapacity: sport.capacity,
+    };
   }
 
   async findAll() {

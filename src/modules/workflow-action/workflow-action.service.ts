@@ -8,7 +8,6 @@ import { and, eq, ne } from 'drizzle-orm';
 import { INITIAL_PHASE_LOCK_MASTER_DATA } from '../../common/constants/initial-phase.constants';
 import {
   ACTIVE_BOOKING_WORKFLOW_ACTION_NAMES,
-  LEGACY_ACTIVE_BOOKING_STATUS_CODES,
   WORKFLOW_ACTION_ALIASES,
   WORKFLOW_ACTION_CODE_ALIASES,
   WORKFLOW_ACTION_NAMES,
@@ -140,6 +139,12 @@ export class WorkflowActionService {
     throw new NotFoundException(`Workflow action "${normalizedName}" not found`);
   }
 
+  /**
+   * Statuses that hold a slot (pending review or approved). Cancelled / rejected /
+   * rescheduled must not appear here or the slot stays blocked incorrectly.
+   * Legacy numeric codes (0, 1, 3) are omitted: migrations map them to workflow
+   * ids, and id 3 often equals Cancelled after seed order.
+   */
   async resolveActiveBookingStatusIds() {
     const resolvedIds: number[] = [];
 
@@ -151,7 +156,7 @@ export class WorkflowActionService {
       }
     }
 
-    return [...new Set([...resolvedIds, ...LEGACY_ACTIVE_BOOKING_STATUS_CODES])];
+    return [...new Set(resolvedIds)];
   }
 
   async resolveBookingWorkflowActionIds() {

@@ -207,7 +207,6 @@ export class BookingsService {
     const slotRecord = await this.validateBookingSlot(
       dto.slotId,
       dto.sportsId,
-      null,
       dto.bookingDate,
     );
 
@@ -235,7 +234,6 @@ export class BookingsService {
   private async validateBookingSlot(
     slotId: number,
     sportsId: number,
-    categoryId: number | null,
     bookingDate?: string,
   ) {
     const [slotRecord] = await this.databaseService.db
@@ -254,16 +252,6 @@ export class BookingsService {
     if (!slotRecord) {
       throw new BadRequestException(
         'Selected slot is invalid for the chosen booking sport',
-      );
-    }
-
-    if (
-      slotRecord.categoryId !== null &&
-      categoryId !== null &&
-      slotRecord.categoryId !== categoryId
-    ) {
-      throw new BadRequestException(
-        'Selected slot does not belong to the chosen sub-category',
       );
     }
 
@@ -576,44 +564,17 @@ export class BookingsService {
     memberDiscountPercent: number,
   ): Promise<BookingFeeQuote> {
     const sport = await this.bookingSportService.findOne(dto.sportsId);
-    const subCategories = await this.getActiveSubCategoriesForSport(
-      dto.sportsId,
-    );
-    const requiresSubCategory = subCategories.length > 0;
+    const slotRecord = await this.validateBookingSlot(dto.slotId, dto.sportsId);
 
-    if (
-      requiresSubCategory &&
-      (dto.categoryId === undefined || dto.categoryId === null)
-    ) {
+    const slotAmount = Number(slotRecord.amount);
+
+    if (!Number.isFinite(slotAmount) || slotAmount < 0) {
       throw new BadRequestException(
-        'Sub-category is required for the selected booking sport',
+        'This slot does not have a valid booking fee configured',
       );
     }
 
-    if (dto.categoryId !== undefined && dto.categoryId !== null) {
-      const category = await this.bookingSportSubCategoryService.findOne(
-        dto.categoryId,
-      );
-
-      if (category.sportsId !== dto.sportsId) {
-        throw new BadRequestException(
-          'Selected sub-category does not belong to the chosen booking sport',
-        );
-      }
-    }
-
-    const feeRecord = await this.findActiveBookingFee(
-      dto.sportsId,
-      dto.categoryId ?? null,
-    );
-
-    if (!feeRecord) {
-      throw new NotFoundException(
-        'No booking fee found for the selected sport and sub-category',
-      );
-    }
-
-    const originalAmount = Number(feeRecord.amount).toFixed(2);
+    const originalAmount = slotAmount.toFixed(2);
     const amount =
       memberDiscountPercent > 0
         ? this.applyPercentDiscount(originalAmount, memberDiscountPercent)
@@ -625,8 +586,8 @@ export class BookingsService {
     return {
       sportsId: sport.sportsId,
       sportsName: sport.sportsName,
-      categoryId: dto.categoryId ?? null,
-      categoryName: feeRecord.categoryName ?? null,
+      categoryId: null,
+      categoryName: null,
       amount,
       totalFee: amount,
       originalAmount,
@@ -634,7 +595,7 @@ export class BookingsService {
       memberDiscountApplied: memberDiscountPercent > 0,
       memberDiscountPercent,
       memberDiscountAmount,
-      requiresSubCategory,
+      requiresSubCategory: false,
     };
   }
 
@@ -653,7 +614,7 @@ export class BookingsService {
     const feeQuote = await this.calculateFeesWithMemberDiscount(
       {
         sportsId: dto.sportsId,
-        categoryId: dto.categoryId,
+        slotId: dto.slotId,
       },
       (await this.isMemberMobile(dto.mobileNo))
         ? MEMBER_FEE_DISCOUNT_PERCENT
@@ -663,7 +624,6 @@ export class BookingsService {
     await this.validateBookingSlot(
       dto.slotId,
       feeQuote.sportsId,
-      feeQuote.categoryId,
       dto.bookingDate,
     );
 
@@ -1623,7 +1583,6 @@ export class BookingsService {
     await this.validateBookingSlot(
       dto.slotId,
       current.sportsId,
-      current.categoryId,
       dto.bookingDate,
     );
 

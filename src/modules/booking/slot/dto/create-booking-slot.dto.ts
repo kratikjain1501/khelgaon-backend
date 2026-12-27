@@ -48,14 +48,11 @@ export class CreateBookingSlotDto extends AuditCreateFieldsDto {
   })
   endTime: string;
 
-  @ApiPropertyOptional({
-    example: 1,
-    nullable: true,
-    minimum: VALIDATION.POSITIVE_ID.MIN,
+  @ApiProperty({ example: '500.00' })
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^\d{1,8}(\.\d{1,2})?$|^\d{1,8}$/, {
+    message: 'amount must be a valid decimal with up to 2 decimal places',
   })
-  @IsOptional()
-  @ValidateIf((_object, value) => value !== null)
-  @IsInt()
-  @Min(VALIDATION.POSITIVE_ID.MIN)
-  categoryId?: number | null;
+  amount: string;
 }

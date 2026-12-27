@@ -1,4 +1,4 @@
-import { integer, pgTable, serial, text, time } from 'drizzle-orm/pg-core';
+import { integer, numeric, pgTable, serial, text, time } from 'drizzle-orm/pg-core';
 import { defaultColumns } from './default-columns';
 import { bookingSport } from './booking-sport.schema';
 import { bookingSportSubCategory } from './booking-sport-sub-category.schema';
@@ -14,5 +14,6 @@ export const bookingSlot = pgTable('booking_slots', {
   categoryId: integer('category_id').references(
     () => bookingSportSubCategory.categoryId,
   ),
+  amount: numeric('amount', { precision: 10, scale: 2 }).notNull().default('0'),
   ...defaultColumns,
 });

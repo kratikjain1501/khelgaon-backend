@@ -38,7 +38,10 @@ export const WORKFLOW_ACTION_ALIASES: Record<WorkflowActionName, string[]> = {
   ],
 };
 
-/** Legacy numeric statuses kept until all bookings use workflow_action ids. */
+/**
+ * @deprecated Do not use for slot occupancy. Pre-migration codes 0/1/3 were
+ * pending/approved/rescheduled; including 3 also matches Cancelled workflow id.
+ */
 export const LEGACY_ACTIVE_BOOKING_STATUS_CODES = [0, 1, 3] as const;
 
 /** Immutable DB codes for system workflow actions (display `name` is editable). */

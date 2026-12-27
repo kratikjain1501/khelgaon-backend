@@ -41,7 +41,12 @@ import {
   ENROLLMENT_BLOCKED_SESSION_DEACTIVATED_MESSAGE,
   ENROLLMENT_BLOCKED_STUDENT_DEACTIVATED_MESSAGE,
   OTP_SENT_TO_MOBILE_MESSAGE,
+  SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE,
 } from '../../common/constants/enrollment.constants';
+import {
+  countOccupyingEnrollmentsBySlot,
+  slotHasEnrollmentCapacity,
+} from '../../common/utils/enrollment-slot-capacity.util';
 import {
   COACH_ROLE,
   MEMBER_ROLE,
@@ -253,7 +258,10 @@ export class EnrollmentService {
     slotId: number,
     sportsId: number,
     categoryId: number | null,
+    options?: { excludeEnrollmentId?: number },
   ) {
+    const sport = await this.sportsService.findOne(sportsId);
+
     const [slotRecord] = await this.databaseService.db
       .select()
       .from(slot)
@@ -282,12 +290,31 @@ export class EnrollmentService {
         'Selected slot does not belong to the chosen sub-category',
       );
     }
+
+    const occupancy = await countOccupyingEnrollmentsBySlot(
+      this.databaseService.db,
+      [slotId],
+      options?.excludeEnrollmentId !== undefined
+        ? { excludeEnrollmentId: options.excludeEnrollmentId }
+        : undefined,
+    );
+
+    if (
+      !slotHasEnrollmentCapacity(
+        occupancy.get(slotId) ?? 0,
+        sport.capacity,
+      )
+    ) {
+      throw new ConflictException(SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE);
+    }
   }
 
   private async getActiveSlotsForSport(
     sportsId: number,
     categoryId: number | null,
+    options?: { excludeEnrollmentId?: number },
   ) {
+    const sport = await this.sportsService.findOne(sportsId);
     const conditions = [
       eq(slot.sportsId, sportsId),
       eq(slot.isDeleted, 0),
@@ -300,10 +327,29 @@ export class EnrollmentService {
       );
     }
 
-    return this.databaseService.db
+    const slots = await this.databaseService.db
       .select({ slotId: slot.slotId })
       .from(slot)
       .where(and(...conditions));
+
+    if (slots.length === 0) {
+      return slots;
+    }
+
+    const occupancy = await countOccupyingEnrollmentsBySlot(
+      this.databaseService.db,
+      slots.map((record) => record.slotId),
+      options?.excludeEnrollmentId !== undefined
+        ? { excludeEnrollmentId: options.excludeEnrollmentId }
+        : undefined,
+    );
+
+    return slots.filter((record) =>
+      slotHasEnrollmentCapacity(
+        occupancy.get(record.slotId) ?? 0,
+        sport.capacity,
+      ),
+    );
   }
 
   private async createEnrollmentPaymentTransaction(
@@ -1552,9 +1598,15 @@ export class EnrollmentService {
       }
     }
 
+    const slotCapacityOptions =
+      dto.renewEnrollmentId != null
+        ? { excludeEnrollmentId: dto.renewEnrollmentId }
+        : undefined;
+
     const availableSlots = await this.getActiveSlotsForSport(
       feeQuote.sportsId,
       feeQuote.categoryId,
+      slotCapacityOptions,
     );
 
     let resolvedSlotId: number;
@@ -1564,6 +1616,7 @@ export class EnrollmentService {
         dto.slotId,
         feeQuote.sportsId,
         feeQuote.categoryId,
+        slotCapacityOptions,
       );
       resolvedSlotId = dto.slotId;
     } else if (availableSlots.length === 1) {

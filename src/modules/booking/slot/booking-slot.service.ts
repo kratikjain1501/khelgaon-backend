@@ -49,6 +49,7 @@ export class BookingSlotService {
     endTime: bookingSlot.endTime,
     categoryId: bookingSlot.categoryId,
     categoryName: bookingSportSubCategory.categoryName,
+    amount: bookingSlot.amount,
     isActive: bookingSlot.isActive,
     isDeleted: bookingSlot.isDeleted,
     createdOn: bookingSlot.createdOn,
@@ -107,7 +108,6 @@ export class BookingSlotService {
 
   async create(dto: CreateBookingSlotDto) {
     await this.bookingSportService.findOne(dto.sportsId);
-    await this.validateCategoryForSport(dto.categoryId, dto.sportsId);
     this.assertValidSlotTimes(dto.startTime, dto.endTime);
 
     const now = new Date();
@@ -119,7 +119,8 @@ export class BookingSlotService {
         description: this.normalizeDescription(dto.description),
         startTime: dto.startTime,
         endTime: dto.endTime,
-        categoryId: dto.categoryId ?? null,
+        categoryId: null,
+        amount: Number(dto.amount).toFixed(2),
         isActive: dto.isActive ?? 1,
         createdBy: dto.createdBy,
         createdOn: now,
@@ -289,14 +290,6 @@ export class BookingSlotService {
       await this.bookingSportService.findOne(dto.sportsId);
     }
 
-    if (dto.categoryId !== undefined) {
-      if (dto.categoryId !== null) {
-        await this.validateCategoryForSport(dto.categoryId, sportsId);
-      }
-    } else if (dto.sportsId !== undefined && current.categoryId) {
-      await this.validateCategoryForSport(current.categoryId, sportsId);
-    }
-
     const updates: Partial<typeof bookingSlot.$inferInsert> = {
       modifiedOn: new Date(),
     };
@@ -324,8 +317,8 @@ export class BookingSlotService {
       updates.endTime = dto.endTime;
     }
 
-    if (dto.categoryId !== undefined) {
-      updates.categoryId = dto.categoryId;
+    if (dto.amount !== undefined) {
+      updates.amount = Number(dto.amount).toFixed(2);
     }
 
     if (dto.isActive !== undefined) {

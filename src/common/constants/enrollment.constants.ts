@@ -35,6 +35,9 @@ export const ENROLLMENT_BLOCKED_MOBILE_DEACTIVATED_MESSAGE =
 export const ENROLLMENT_BLOCKED_STUDENT_DEACTIVATED_MESSAGE =
   'This student account is deactivated. An admin must reactivate the account before enrollment.';
 
+export const SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE =
+  'This slot is full for the selected sport. Please choose another slot or contact Khelgaon admin.';
+
 export const MEMBER_FEE_DISCOUNT_PERCENT = 50;
 
 export const ENROLLMENT_CHECKOUT_TOKEN_TYPE = 'enrollment_checkout';

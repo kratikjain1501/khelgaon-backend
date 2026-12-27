@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Min, ValidateIf } from 'class-validator';
+import { IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { TrimString } from '../../../../common/decorators/trim-string.decorator';
 import { VALIDATION } from '../../../../common/constants/validation.constants';
 
@@ -11,13 +11,11 @@ export class CalculateBookingFeesDto {
   @Min(VALIDATION.POSITIVE_ID.MIN)
   sportsId: number;
 
-  @ApiPropertyOptional({ example: 1, nullable: true })
-  @IsOptional()
-  @ValidateIf((_object, value) => value !== null && value !== undefined)
+  @ApiProperty({ example: 1, minimum: VALIDATION.POSITIVE_ID.MIN })
   @Type(() => Number)
   @IsInt()
   @Min(VALIDATION.POSITIVE_ID.MIN)
-  categoryId?: number | null;
+  slotId: number;
 
   @ApiPropertyOptional({
     description:
