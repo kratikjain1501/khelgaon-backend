@@ -42,6 +42,8 @@ import {
   ENROLLMENT_BLOCKED_STUDENT_DEACTIVATED_MESSAGE,
   OTP_SENT_TO_MOBILE_MESSAGE,
   SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE,
+  ENROLLMENT_EXTEND_INACTIVE_MESSAGE,
+  ENROLLMENT_ACTIVATE_BLOCKED_ACTIVE_SEAT_MESSAGE,
 } from '../../common/constants/enrollment.constants';
 import {
   countOccupyingEnrollmentsBySlot,
@@ -877,6 +879,62 @@ export class EnrollmentService {
       .limit(1);
 
     return Boolean(row);
+  }
+
+  private async resolveEnrollmentManagementFlags(record: {
+    enrollmentId: number;
+    aadharNo: string;
+    sportsId: number;
+    isActive: number;
+  }) {
+    const canExtend = record.isActive === 1;
+
+    if (record.isActive === 1) {
+      return { canExtend, canActivate: false };
+    }
+
+    const activeSeatElsewhere = await this.hasOtherActiveEnrollmentInSport(
+      record.aadharNo,
+      record.sportsId,
+      record.enrollmentId,
+    );
+    const superseded = await this.hasNewerPaidEnrollmentForSport(
+      record.aadharNo,
+      record.sportsId,
+      record.enrollmentId,
+    );
+
+    return {
+      canExtend: false,
+      canActivate: !activeSeatElsewhere && !superseded,
+    };
+  }
+
+  private async shouldHideEnrollmentFromMemberPortal(record: {
+    enrollmentId: number;
+    aadharNo: string;
+    sportsId: number;
+    isActive: number;
+  }) {
+    if (
+      await this.hasNewerPaidEnrollmentForSport(
+        record.aadharNo,
+        record.sportsId,
+        record.enrollmentId,
+      )
+    ) {
+      return true;
+    }
+
+    if (record.isActive !== 1) {
+      return this.hasOtherActiveEnrollmentInSport(
+        record.aadharNo,
+        record.sportsId,
+        record.enrollmentId,
+      );
+    }
+
+    return false;
   }
 
   private async computeCanRenewForRecord(record: {
@@ -2707,6 +2765,39 @@ export class EnrollmentService {
     };
   }
 
+  private async mapEnrollmentRecordWithManagementFlags(record: {
+    enrollmentId: number;
+    studentName: string;
+    mobileNo: string;
+    registrationDate: string;
+    startDate: string;
+    endDate: string;
+    slotId: number;
+    periodId: number;
+    sportsId: number;
+    categoryId?: number | null;
+    transactionId?: number | null;
+    transactionStatus?: string | null;
+    remarks?: string | null;
+    registrationFee?: string | null;
+    enrollmentFee?: string | null;
+    totalFee?: string | null;
+    isActive: number;
+    userId: number;
+    aadharNo: string;
+    fatherName: string;
+    sportsName?: string | null;
+    periodName?: string | null;
+    categoryName?: string | null;
+  }) {
+    const flags = await this.resolveEnrollmentManagementFlags(record);
+
+    return {
+      ...this.mapEnrollmentRecord(record),
+      ...flags,
+    };
+  }
+
   private resolveCoachSportsFilter(
     actingUser?: JwtPayload,
     requestedSportsId?: number,
@@ -2821,7 +2912,11 @@ export class EnrollmentService {
       .offset(offset);
 
     return {
-      data: records.map((record) => this.mapEnrollmentRecord(record)),
+      data: await Promise.all(
+        records.map((record) =>
+          this.mapEnrollmentRecordWithManagementFlags(record),
+        ),
+      ),
       meta: buildPaginatedMeta(query.page, query.limit, total),
     };
   }
@@ -2919,6 +3014,10 @@ export class EnrollmentService {
     const record = await this.findOne(id);
     await this.assertEnrollmentUserAccountActive(record.userId);
 
+    if (record.isActive !== 1) {
+      throw new BadRequestException(ENROLLMENT_EXTEND_INACTIVE_MESSAGE);
+    }
+
     let resolvedEndDate = dto.endDate?.trim();
 
     if (!resolvedEndDate) {
@@ -3008,6 +3107,32 @@ export class EnrollmentService {
       throw new BadRequestException('Enrollment is already active');
     }
 
+    const enrolledUser = await this.userService.findOne(record.userId);
+
+    if (
+      await this.hasOtherActiveEnrollmentInSport(
+        enrolledUser.aadharNo,
+        record.sportsId,
+        id,
+      )
+    ) {
+      throw new BadRequestException(
+        ENROLLMENT_ACTIVATE_BLOCKED_ACTIVE_SEAT_MESSAGE,
+      );
+    }
+
+    if (
+      await this.hasNewerPaidEnrollmentForSport(
+        enrolledUser.aadharNo,
+        record.sportsId,
+        id,
+      )
+    ) {
+      throw new BadRequestException(
+        ENROLLMENT_ACTIVATE_BLOCKED_ACTIVE_SEAT_MESSAGE,
+      );
+    }
+
     await this.assertEnrollmentUserAccountActive(record.userId);
 
     await this.databaseService.db
@@ -3084,7 +3209,7 @@ export class EnrollmentService {
       throw new NotFoundException(`Enrollment with id ${id} not found`);
     }
 
-    return this.mapEnrollmentRecord(record);
+    return this.mapEnrollmentRecordWithManagementFlags(record);
   }
 
   async update(id: number, dto: UpdateEnrollmentDto) {
@@ -3164,6 +3289,10 @@ export class EnrollmentService {
     const results = [];
 
     for (const record of records) {
+      if (await this.shouldHideEnrollmentFromMemberPortal(record)) {
+        continue;
+      }
+
       const canRenew = await this.computeCanRenewForRecord({
         enrollmentId: record.enrollmentId,
         aadharNo: record.aadharNo,
@@ -3187,6 +3316,7 @@ export class EnrollmentService {
       results.push({
         ...this.mapEnrollmentRecord(record),
         canRenew,
+        canEnrollFresh: record.isActive !== 1,
         roleNames: roles.map((claim) => claim.roleName),
         roleLabels,
       });

@@ -35,6 +35,12 @@ export const ENROLLMENT_BLOCKED_MOBILE_DEACTIVATED_MESSAGE =
 export const ENROLLMENT_BLOCKED_STUDENT_DEACTIVATED_MESSAGE =
   'This student account is deactivated. An admin must reactivate the account before enrollment.';
 
+export const ENROLLMENT_EXTEND_INACTIVE_MESSAGE =
+  'Cannot extend an inactive enrollment. Use the student’s current active enrollment instead.';
+
+export const ENROLLMENT_ACTIVATE_BLOCKED_ACTIVE_SEAT_MESSAGE =
+  'This student already has an active enrollment in this sport. Older records cannot be re-activated.';
+
 export const SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE =
   'This slot is full for the selected sport. Please choose another slot or contact Khelgaon admin.';
 
