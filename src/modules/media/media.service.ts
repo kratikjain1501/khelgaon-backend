@@ -33,7 +33,7 @@ export class MediaService {
     }
 
     if (file.size > MEDIA_MAX_UPLOAD_BYTES) {
-      throw new BadRequestException('Image must be 500 KB or smaller');
+      throw new BadRequestException('Image must be 1 MB or smaller');
     }
 
     const mimeType = file.mimetype?.toLowerCase();

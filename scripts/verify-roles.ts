@@ -4,8 +4,8 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import {
   EXTERNAL_USER_ROLE,
-  MEMBER_FAMILY_MEMBER_ROLE,
   MEMBER_ROLE,
+  STAFF_ROLE,
   STUDENT_ROLE,
   SUPER_ADMIN_ROLE,
 } from '../src/common/constants/role.constants';
@@ -15,7 +15,7 @@ const REQUIRED_ROLES = [
   SUPER_ADMIN_ROLE,
   STUDENT_ROLE,
   MEMBER_ROLE,
-  MEMBER_FAMILY_MEMBER_ROLE,
+  STAFF_ROLE,
   EXTERNAL_USER_ROLE,
 ] as const;
 

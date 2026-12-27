@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { and, desc, eq } from 'drizzle-orm';
 import type { SiteContentType } from '../../common/constants/site-content.constants';
 import { DatabaseService } from '../../database/database.service';
-import { siteContent } from '../../database/schema';
+import { siteContent, sports } from '../../database/schema';
 import { CreateSiteContentDto } from './dto/create-site-content.dto';
 import { UpdateSiteContentDto } from './dto/update-site-content.dto';
 import { toManagedSiteContentItem, toPublicSiteContentItem } from './site-content.mapper';
@@ -10,6 +10,42 @@ import { toManagedSiteContentItem, toPublicSiteContentItem } from './site-conten
 @Injectable()
 export class SiteContentService {
   constructor(private readonly databaseService: DatabaseService) {}
+
+  private contentSelection() {
+    return {
+      contentId: siteContent.contentId,
+      contentType: siteContent.contentType,
+      title: siteContent.title,
+      description: siteContent.description,
+      imageUrl: siteContent.imageUrl,
+      sportsId: siteContent.sportsId,
+      achievementCategory: siteContent.achievementCategory,
+      achievementLevel: siteContent.achievementLevel,
+      tournamentName: siteContent.tournamentName,
+      additionalImageUrls: siteContent.additionalImageUrls,
+      createdOn: siteContent.createdOn,
+      isActive: siteContent.isActive,
+      modifiedOn: siteContent.modifiedOn,
+      sportsName: sports.sportsName,
+    };
+  }
+
+  private publishedConditions(
+    contentType: SiteContentType,
+    sportsId?: number,
+  ) {
+    const conditions = [
+      eq(siteContent.contentType, contentType),
+      eq(siteContent.isActive, 1),
+      eq(siteContent.isDeleted, 0),
+    ];
+
+    if (sportsId != null) {
+      conditions.push(eq(siteContent.sportsId, sportsId));
+    }
+
+    return and(...conditions);
+  }
 
   async create(dto: CreateSiteContentDto) {
     const now = new Date();
@@ -22,6 +58,19 @@ export class SiteContentService {
         title: dto.title,
         description: dto.description,
         imageUrl: dto.imageUrl || null,
+        sportsId: dto.sportsId ?? null,
+        achievementCategory:
+          dto.contentType === 'achievement'
+            ? dto.achievementCategory?.trim() || null
+            : null,
+        achievementLevel:
+          dto.contentType === 'achievement'
+            ? dto.achievementLevel?.trim() || null
+            : null,
+        tournamentName:
+          dto.contentType === 'achievement'
+            ? dto.tournamentName?.trim() || null
+            : null,
         additionalImageUrls,
         isActive: dto.isActive ?? 1,
         createdBy: dto.createdBy,
@@ -30,21 +79,19 @@ export class SiteContentService {
       })
       .returning();
 
-    return toManagedSiteContentItem(created);
+    return toManagedSiteContentItem({
+      ...created,
+      sportsName: null,
+    });
   }
 
   /** Items visible on the public website, newest first. */
-  async findPublished(contentType: SiteContentType) {
+  async findPublished(contentType: SiteContentType, sportsId?: number) {
     const rows = await this.databaseService.db
-      .select()
+      .select(this.contentSelection())
       .from(siteContent)
-      .where(
-        and(
-          eq(siteContent.contentType, contentType),
-          eq(siteContent.isActive, 1),
-          eq(siteContent.isDeleted, 0),
-        ),
-      )
+      .leftJoin(sports, eq(siteContent.sportsId, sports.sportsId))
+      .where(this.publishedConditions(contentType, sportsId))
       .orderBy(desc(siteContent.contentId));
 
     return rows.map((row) => toPublicSiteContentItem(row));
@@ -52,8 +99,9 @@ export class SiteContentService {
 
   async findPublishedById(id: number, contentType?: SiteContentType) {
     const [row] = await this.databaseService.db
-      .select()
+      .select(this.contentSelection())
       .from(siteContent)
+      .leftJoin(sports, eq(siteContent.sportsId, sports.sportsId))
       .where(and(eq(siteContent.contentId, id), eq(siteContent.isDeleted, 0)))
       .limit(1);
 
@@ -71,8 +119,9 @@ export class SiteContentService {
   /** Every item of a type, including hidden ones, for the admin screens. */
   async findAllForAdmin(contentType: SiteContentType) {
     const rows = await this.databaseService.db
-      .select()
+      .select(this.contentSelection())
       .from(siteContent)
+      .leftJoin(sports, eq(siteContent.sportsId, sports.sportsId))
       .where(
         and(
           eq(siteContent.contentType, contentType),
@@ -98,7 +147,7 @@ export class SiteContentService {
   }
 
   async update(id: number, dto: UpdateSiteContentDto) {
-    await this.findOne(id);
+    const existing = await this.findOne(id);
 
     const updates: Partial<typeof siteContent.$inferInsert> = {
       modifiedOn: new Date(),
@@ -128,13 +177,38 @@ export class SiteContentService {
       updates.modifiedBy = dto.modifiedBy;
     }
 
+    if (dto.sportsId !== undefined) {
+      updates.sportsId = dto.sportsId;
+    }
+
+    if (existing.contentType === 'achievement') {
+      if (dto.achievementCategory !== undefined) {
+        updates.achievementCategory = dto.achievementCategory?.trim() || null;
+      }
+
+      if (dto.achievementLevel !== undefined) {
+        updates.achievementLevel = dto.achievementLevel?.trim() || null;
+      }
+
+      if (dto.tournamentName !== undefined) {
+        updates.tournamentName = dto.tournamentName?.trim() || null;
+      }
+    }
+
     const [updated] = await this.databaseService.db
       .update(siteContent)
       .set(updates)
       .where(eq(siteContent.contentId, id))
       .returning();
 
-    return toManagedSiteContentItem(updated);
+    const [joined] = await this.databaseService.db
+      .select(this.contentSelection())
+      .from(siteContent)
+      .leftJoin(sports, eq(siteContent.sportsId, sports.sportsId))
+      .where(eq(siteContent.contentId, updated.contentId))
+      .limit(1);
+
+    return toManagedSiteContentItem(joined ?? { ...updated, sportsName: null });
   }
 
   async remove(id: number) {
@@ -145,6 +219,9 @@ export class SiteContentService {
       .where(eq(siteContent.contentId, id))
       .returning();
 
-    return toManagedSiteContentItem(deleted);
+    return toManagedSiteContentItem({
+      ...deleted,
+      sportsName: null,
+    });
   }
 }

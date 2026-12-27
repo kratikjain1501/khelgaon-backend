@@ -4,7 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
+import { COACH_ROLE, STUDENT_ROLE } from '../../common/constants/role.constants';
 import {
   ID_CARD_ELIGIBLE_ROLES,
   ID_CARD_ROLE_LABELS,
@@ -12,7 +13,14 @@ import {
 } from '../../common/constants/id-card.constants';
 import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { DatabaseService } from '../../database/database.service';
-import { user, userDetail } from '../../database/schema';
+import {
+  enrollment,
+  role,
+  sports,
+  user,
+  userDetail,
+  userRole,
+} from '../../database/schema';
 import { AuthorizationService } from '../auth/authorization.service';
 import { PublicProfileService } from '../public-profile/public-profile.service';
 
@@ -27,6 +35,8 @@ export type IdCardDto = {
   aadharNo: string;
   mobileNo: string;
   memberId: string;
+  displayId: string;
+  sportName: string | null;
   photoUrl: string;
   verifyUrl: string;
 };
@@ -125,9 +135,50 @@ export class IdCardsService {
       }
     }
 
-    return [...uniqueRoles.keys()].map((roleName) =>
-      this.toIdCard(profile, roleName),
+    return Promise.all(
+      [...uniqueRoles.keys()].map((roleName) =>
+        this.toIdCard(profile, roleName),
+      ),
     );
+  }
+
+  private async resolveSportName(
+    userId: number,
+    roleName: IdCardEligibleRole,
+  ): Promise<string | null> {
+    if (roleName === COACH_ROLE) {
+      const [row] = await this.databaseService.db
+        .select({ sportsName: sports.sportsName })
+        .from(userRole)
+        .innerJoin(role, eq(userRole.roleId, role.roleId))
+        .leftJoin(sports, eq(userRole.sportsId, sports.sportsId))
+        .where(
+          and(
+            eq(userRole.userId, userId),
+            eq(role.roleName, COACH_ROLE),
+            eq(userRole.isDeleted, 0),
+            eq(userRole.isActive, 1),
+          ),
+        )
+        .orderBy(desc(userRole.userRoleId))
+        .limit(1);
+
+      return row?.sportsName?.trim() ?? null;
+    }
+
+    if (roleName === STUDENT_ROLE) {
+      const [row] = await this.databaseService.db
+        .select({ sportsName: sports.sportsName })
+        .from(enrollment)
+        .innerJoin(sports, eq(enrollment.sportsId, sports.sportsId))
+        .where(and(eq(enrollment.userId, userId), eq(enrollment.isDeleted, 0)))
+        .orderBy(desc(enrollment.enrollmentId))
+        .limit(1);
+
+      return row?.sportsName?.trim() ?? null;
+    }
+
+    return null;
   }
 
   private async loadUserProfile(userId: number) {
@@ -157,14 +208,15 @@ export class IdCardsService {
     return roles.some((claim) => claim.roleName === roleName);
   }
 
-  private toIdCard(
+  private async toIdCard(
     profile: NonNullable<Awaited<ReturnType<typeof this.loadUserProfile>>>,
     roleName: IdCardEligibleRole,
-  ): IdCardDto {
+  ): Promise<IdCardDto> {
     const holderName = profile.detailName?.trim() || profile.name;
     const fatherName = profile.detailFatherName?.trim() || profile.fatherName;
     const roleLabel = ID_CARD_ROLE_LABELS[roleName];
     const cardTitle = `Khelgaon ${roleLabel} Card`;
+    const sportName = await this.resolveSportName(profile.userId, roleName);
 
     return {
       cardKey: `${profile.userId}:${roleName}`,
@@ -177,6 +229,8 @@ export class IdCardsService {
       aadharNo: profile.aadharNo,
       mobileNo: profile.mobileNo,
       memberId: this.formatMemberId(profile.publicProfileId),
+      displayId: `MPKG-${profile.userId}`,
+      sportName,
       photoUrl: profile.photoUrl?.trim() || this.resolveDefaultPhotoUrl(),
       verifyUrl: this.buildVerifyUrl(profile.publicProfileId, roleName),
     };

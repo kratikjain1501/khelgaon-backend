@@ -8,11 +8,13 @@ import { BookingSlotModule } from '../slot/booking-slot.module';
 import { BookingSportModule } from '../sport/booking-sport.module';
 import { BookingSportSubCategoryModule } from '../sub-category/booking-sport-sub-category.module';
 import { WorkflowActionModule } from '../../workflow-action/workflow-action.module';
+import { UserModule } from '../../user/user.module';
 import { BookingsController } from './bookings.controller';
 import { BookingsService } from './bookings.service';
 
 @Module({
   imports: [
+    UserModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

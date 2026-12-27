@@ -31,7 +31,7 @@ export class SiteContentController {
     summary: 'Get achievements or gallery activities shown on the website',
   })
   findPublished(@Query() query: ListSiteContentQueryDto) {
-    return this.siteContentService.findPublished(query.type);
+    return this.siteContentService.findPublished(query.type, query.sportsId);
   }
 
   @Get('manage')

@@ -1,13 +1,15 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsInt,
   IsOptional,
   IsString,
   Length,
   Matches,
   MaxLength,
+  Min,
 } from 'class-validator';
 import {
   IMAGE_URL_MAX_LENGTH,
@@ -76,4 +78,32 @@ export class UpdateSiteContentDto extends AuditUpdateFieldsDto {
         : value,
   )
   additionalImageUrls?: string[] | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  sportsId?: number | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(120)
+  achievementCategory?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(80)
+  achievementLevel?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(200)
+  tournamentName?: string | null;
 }

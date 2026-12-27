@@ -6,6 +6,11 @@ export type SiteContentRow = {
   title: string;
   description: string;
   imageUrl: string | null;
+  sportsId?: number | null;
+  sportsName?: string | null;
+  achievementCategory?: string | null;
+  achievementLevel?: string | null;
+  tournamentName?: string | null;
   additionalImageUrls?: unknown;
   createdOn: Date | null;
   isActive?: number;
@@ -52,6 +57,11 @@ export function toPublicSiteContentItem(row: SiteContentRow) {
     description: row.description,
     imageUrl: row.imageUrl,
     imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
+    sportsId: row.sportsId ?? null,
+    sportsName: row.sportsName?.trim() || null,
+    achievementCategory: row.achievementCategory?.trim() || null,
+    achievementLevel: row.achievementLevel ?? null,
+    tournamentName: row.tournamentName?.trim() || null,
     createdOn: row.createdOn?.toISOString() ?? null,
   };
 }

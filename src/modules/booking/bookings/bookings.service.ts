@@ -45,6 +45,8 @@ import {
   MEMBER_ROLE,
 } from '../../../common/constants/role.constants';
 import type { JwtPayload } from '../../../common/types/jwt-payload.type';
+import { UserService } from '../../user/user.service';
+import { HouseholdBookingOptionsDto } from './dto/household-booking-options.dto';
 import { generatePublicProfileId } from '../../../common/utils/public-profile-id.util';
 import {
   bookingFees,
@@ -133,6 +135,7 @@ export class BookingsService {
     private readonly paymentsService: PaymentsService,
     private readonly paymentCheckoutService: PaymentCheckoutService,
     private readonly jwtService: JwtService,
+    private readonly userService: UserService,
   ) {}
 
   private readonly adminBookingSelectFields = {
@@ -486,6 +489,15 @@ export class BookingsService {
         ? MOBILE_ALREADY_REGISTERED_MESSAGE
         : MOBILE_NEW_REGISTRATION_MESSAGE,
     };
+  }
+
+  async getHouseholdBookingOptions(dto: HouseholdBookingOptionsDto) {
+    const verification = await this.otpService.validateVerificationToken(
+      dto.verificationToken,
+      'booking',
+    );
+
+    return this.userService.findMobileProfileOptions(verification.mobileNo);
   }
 
   private async getActiveSubCategoriesForSport(sportsId: number) {

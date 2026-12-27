@@ -1,5 +1,5 @@
 import {
-  MEMBER_FAMILY_MEMBER_ROLE,
+  COACH_ROLE,
   MEMBER_ROLE,
   STUDENT_ROLE,
   SUPER_ADMIN_ROLE,
@@ -8,7 +8,7 @@ import {
 export const ID_CARD_ELIGIBLE_ROLES = [
   MEMBER_ROLE,
   STUDENT_ROLE,
-  MEMBER_FAMILY_MEMBER_ROLE,
+  COACH_ROLE,
   SUPER_ADMIN_ROLE,
 ] as const;
 
@@ -17,6 +17,6 @@ export type IdCardEligibleRole = (typeof ID_CARD_ELIGIBLE_ROLES)[number];
 export const ID_CARD_ROLE_LABELS: Record<IdCardEligibleRole, string> = {
   [MEMBER_ROLE]: 'Member',
   [STUDENT_ROLE]: 'Student',
-  [MEMBER_FAMILY_MEMBER_ROLE]: 'Family Member',
+  [COACH_ROLE]: 'Coach',
   [SUPER_ADMIN_ROLE]: 'Admin',
 };

@@ -1,15 +1,18 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   Length,
   Matches,
   MaxLength,
+  Min,
+  ValidateIf,
 } from 'class-validator';
 import {
   IMAGE_URL_MAX_LENGTH,
@@ -79,4 +82,35 @@ export class CreateSiteContentDto extends AuditCreateFieldsDto {
       : value,
   )
   additionalImageUrls?: string[];
+
+  @ApiPropertyOptional({ description: 'Sport linked to this item' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  sportsId?: number;
+
+  @ApiPropertyOptional({ example: 'Swimming — Freestyle' })
+  @ValidateIf((dto) => dto.contentType === 'achievement')
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(120)
+  achievementCategory?: string;
+
+  @ApiPropertyOptional({ example: 'State' })
+  @ValidateIf((dto) => dto.contentType === 'achievement')
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(80)
+  achievementLevel?: string;
+
+  @ApiPropertyOptional({ example: 'Rajasthan State Aquatic Championship' })
+  @ValidateIf((dto) => dto.contentType === 'achievement')
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(200)
+  tournamentName?: string;
 }

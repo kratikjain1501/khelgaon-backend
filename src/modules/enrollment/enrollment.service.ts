@@ -37,6 +37,9 @@ import {
   MEMBER_FEE_DISCOUNT_PERCENT,
   MOBILE_ALREADY_REGISTERED_MESSAGE,
   MOBILE_NEW_REGISTRATION_MESSAGE,
+  ENROLLMENT_BLOCKED_MOBILE_DEACTIVATED_MESSAGE,
+  ENROLLMENT_BLOCKED_SESSION_DEACTIVATED_MESSAGE,
+  ENROLLMENT_BLOCKED_STUDENT_DEACTIVATED_MESSAGE,
   OTP_SENT_TO_MOBILE_MESSAGE,
 } from '../../common/constants/enrollment.constants';
 import {
@@ -363,9 +366,7 @@ export class EnrollmentService {
       return true;
     }
 
-    return (
-      this.isSuperAdminActor(actingUser) || this.isCoachActor(actingUser)
-    );
+    return this.isSuperAdminActor(actingUser);
   }
 
   private resolveSessionMobileConstraint(
@@ -376,6 +377,60 @@ export class EnrollmentService {
     }
 
     return actingUser.mobileNo;
+  }
+
+  private async assertActingSessionUserActive(actingUser?: JwtPayload) {
+    if (!actingUser?.sub) {
+      return;
+    }
+
+    const [record] = await this.databaseService.db
+      .select({ isActive: user.isActive })
+      .from(user)
+      .where(and(eq(user.userId, actingUser.sub), eq(user.isDeleted, 0)))
+      .limit(1);
+
+    if (!record || record.isActive !== 1) {
+      throw new ForbiddenException(ENROLLMENT_BLOCKED_SESSION_DEACTIVATED_MESSAGE);
+    }
+  }
+
+  private async assertEnrollmentMobileEligible(
+    mobileNo: string,
+    actingUser?: JwtPayload,
+  ) {
+    if (this.isSuperAdminActor(actingUser)) {
+      return;
+    }
+
+    const linkedUsers =
+      await this.authorizationService.findLinkedUsersByMobile(mobileNo);
+
+    if (linkedUsers.length > 0) {
+      return;
+    }
+
+    const includingInactive =
+      await this.authorizationService.findUsersByMobileIncludingInactive(
+        mobileNo,
+      );
+
+    if (
+      includingInactive.length > 0 &&
+      includingInactive.every((record) => record.isActive !== 1)
+    ) {
+      throw new ForbiddenException(
+        ENROLLMENT_BLOCKED_MOBILE_DEACTIVATED_MESSAGE,
+      );
+    }
+  }
+
+  private async assertPublicEnrollmentGuards(
+    mobileNo: string,
+    actingUser?: JwtPayload,
+  ) {
+    await this.assertActingSessionUserActive(actingUser);
+    await this.assertEnrollmentMobileEligible(mobileNo, actingUser);
   }
 
   private applyAdminDiscountAmount(
@@ -470,88 +525,6 @@ export class EnrollmentService {
     ];
   }
 
-  /** The member(s) on this mobile plus their linked family — the people eligible for the member discount. */
-  private async findHouseholdOptionsForMobile(mobileNo: string) {
-    const memberUserIds = await this.findMemberUserIdsForMobile(mobileNo);
-
-    if (memberUserIds.length === 0) {
-      return [];
-    }
-
-    const memberSelfRows = await this.databaseService.db
-      .select({
-        userId: user.userId,
-        name: user.name,
-        fatherName: user.fatherName,
-        aadharNo: user.aadharNo,
-        mobileNo: user.mobileNo,
-        detailFatherName: userDetail.fatherName,
-        address: userDetail.correspondenceAddress,
-        permanentAddress: userDetail.permanentAddress,
-        bloodGroup: userDetail.bloodGroup,
-        pincode: userDetail.pincode,
-        dateOfBirth: userDetail.dateOfBirth,
-        emergencyNumber: userDetail.emergencyNumber,
-      })
-      .from(user)
-      .leftJoin(userDetail, eq(userDetail.userId, user.userId))
-      .where(
-        and(
-          inArray(user.userId, memberUserIds),
-          eq(user.isDeleted, 0),
-          eq(user.isActive, 1),
-        ),
-      );
-
-    const familyRows = await this.databaseService.db
-      .select()
-      .from(familyMember)
-      .where(
-        and(
-          inArray(familyMember.memberUserId, memberUserIds),
-          eq(familyMember.isDeleted, 0),
-          eq(familyMember.isActive, 1),
-        ),
-      );
-
-    const selfOptions = memberSelfRows.map((row) => ({
-      userId: row.userId,
-      familyMemberId: null as number | null,
-      name: row.name,
-      aadharNo: row.aadharNo,
-      relationship: 'Self',
-      isSelf: true,
-      canEnrollOnThisMobile: row.mobileNo === mobileNo,
-      fatherName: row.detailFatherName?.trim() || row.fatherName,
-      address: row.address?.trim() || row.permanentAddress?.trim() || null,
-      bloodGroup: row.bloodGroup ?? null,
-      pincode: row.pincode ?? null,
-      dateOfBirth: row.dateOfBirth ?? null,
-      emergencyNumber: row.emergencyNumber ?? null,
-    }));
-
-    const familyOptions = familyRows.map((row) => ({
-      userId: null as number | null,
-      familyMemberId: row.familyMemberId,
-      name: row.name,
-      aadharNo: row.aadharNo,
-      relationship: row.relationshipLabel?.trim() || 'Family member',
-      isSelf: false,
-      canEnrollOnThisMobile: row.mobileNo === mobileNo,
-      fatherName: row.fatherName?.trim() || '—',
-      address: row.address?.trim() || null,
-      bloodGroup: row.bloodGroup ?? null,
-      pincode: row.pincode ?? null,
-      dateOfBirth: row.dateOfBirth ?? null,
-      emergencyNumber: row.emergencyNumber ?? null,
-    }));
-
-    return [...selfOptions, ...familyOptions].sort((a, b) => {
-      if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
-  }
-
   async getHouseholdEnrollmentOptions(
     dto: HouseholdEnrollmentOptionsDto,
     actingUser?: JwtPayload,
@@ -560,6 +533,12 @@ export class EnrollmentService {
       dto.verificationToken,
       'enrollment',
     );
+
+    await this.assertPublicEnrollmentGuards(
+      verification.mobileNo,
+      actingUser,
+    );
+
     const sessionMobileNo = this.resolveSessionMobileConstraint(actingUser);
 
     if (sessionMobileNo && verification.mobileNo !== sessionMobileNo) {
@@ -568,7 +547,19 @@ export class EnrollmentService {
       );
     }
 
-    return this.findHouseholdOptionsForMobile(verification.mobileNo);
+    return this.userService.findMobileProfileOptions(verification.mobileNo);
+  }
+
+  /** Member + family rows only (excludes other linked students/coaches on the mobile). */
+  private async findMemberHouseholdOptionsForMobile(mobileNo: string) {
+    const options = await this.userService.findMobileProfileOptions(mobileNo);
+
+    return options.filter(
+      (option) =>
+        option.familyMemberId != null ||
+        option.relationship === 'Member' ||
+        option.relationship === 'Member (Self)',
+    );
   }
 
   /**
@@ -590,7 +581,9 @@ export class EnrollmentService {
       return 0;
     }
 
-    const options = await this.findHouseholdOptionsForMobile(input.mobileNo);
+    const options = await this.findMemberHouseholdOptionsForMobile(
+      input.mobileNo,
+    );
 
     const eligible = input.isRenewal
       ? options.some((option) => option.aadharNo === input.aadharNo)
@@ -905,6 +898,7 @@ export class EnrollmentService {
         endDate: enrollment.endDate,
         transactionStatus: enrollment.transactionStatus,
         aadharNo: user.aadharNo,
+        userIsActive: user.isActive,
       })
       .from(enrollment)
       .innerJoin(user, eq(enrollment.userId, user.userId))
@@ -924,6 +918,12 @@ export class EnrollmentService {
     if (row.aadharNo !== aadharNo) {
       throw new ForbiddenException(
         'This enrollment does not belong to the provided Aadhar number',
+      );
+    }
+
+    if (row.userIsActive !== 1) {
+      throw new ForbiddenException(
+        ENROLLMENT_BLOCKED_STUDENT_DEACTIVATED_MESSAGE,
       );
     }
 
@@ -976,6 +976,8 @@ export class EnrollmentService {
     dto: CheckEnrollmentEligibilityDto,
     actingUser?: JwtPayload,
   ) {
+    await this.assertActingSessionUserActive(actingUser);
+
     await this.sportsService.findOne(dto.sportsId);
 
     const alreadyEnrolled = await this.isAlreadyEnrolledInSport(
@@ -1141,6 +1143,12 @@ export class EnrollmentService {
       return null;
     }
 
+    if (existingUser.isActive !== 1) {
+      throw new ForbiddenException(
+        ENROLLMENT_BLOCKED_STUDENT_DEACTIVATED_MESSAGE,
+      );
+    }
+
     if (existingUser.mobileNo === mobileNo) {
       return existingUser;
     }
@@ -1178,6 +1186,8 @@ export class EnrollmentService {
     dto: InitiateEnrollmentVerificationDto,
     actingUser?: JwtPayload,
   ) {
+    await this.assertPublicEnrollmentGuards(dto.mobileNo, actingUser);
+
     const sessionMobileNo = this.resolveSessionMobileConstraint(actingUser);
 
     if (sessionMobileNo && dto.mobileNo !== sessionMobileNo) {
@@ -1263,6 +1273,8 @@ export class EnrollmentService {
     dto: CalculateEnrollmentFeesDto,
     actingUser?: JwtPayload,
   ): Promise<EnrollmentFeeQuote> {
+    await this.assertActingSessionUserActive(actingUser);
+
     const isSuperAdminActor = this.isSuperAdminActor(actingUser);
 
     if (
@@ -1457,6 +1469,8 @@ export class EnrollmentService {
         'You must accept the terms and conditions',
       );
     }
+
+    await this.assertPublicEnrollmentGuards(dto.mobileNo, actingUser);
 
     const jwtSuperAdmin = this.isSuperAdminActor(actingUser);
     const privilegedFeesFromCheckout =
@@ -2001,6 +2015,8 @@ export class EnrollmentService {
     dto: RenewEnrollmentCheckoutDto,
     actingUser: JwtPayload,
   ) {
+    await this.assertActingSessionUserActive(actingUser);
+
     const sessionMobile = actingUser.mobileNo?.trim() ?? '';
     const isSuperAdmin = this.isSuperAdminActor(actingUser);
 
@@ -2852,16 +2868,8 @@ export class EnrollmentService {
 
     let resolvedEndDate = dto.endDate?.trim();
 
-    if (dto.extendDays != null) {
-      const base = new Date(`${record.endDate}T00:00:00`);
-      base.setDate(base.getDate() + dto.extendDays);
-      resolvedEndDate = this.formatDate(base);
-    }
-
     if (!resolvedEndDate) {
-      throw new BadRequestException(
-        'Provide a new end date or number of days to extend',
-      );
+      throw new BadRequestException('Provide a new end date');
     }
 
     if (resolvedEndDate <= record.endDate) {

@@ -15,6 +15,9 @@ export const ALREADY_REGISTERED_USER_MESSAGE =
 export const AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE =
   'This Aadhar number is linked to a different account. Please login with the correct account.';
 
+export const AADHAR_LINKED_TO_OTHER_MOBILE_MESSAGE =
+  'This Aadhar is linked to another mobile number.';
+
 export const OTP_SENT_TO_MOBILE_MESSAGE = 'OTP sent to your mobile number';
 
 export const MOBILE_ALREADY_REGISTERED_MESSAGE =
@@ -22,6 +25,15 @@ export const MOBILE_ALREADY_REGISTERED_MESSAGE =
 
 export const MOBILE_NEW_REGISTRATION_MESSAGE =
   'OTP sent to your mobile number. After verification, enter student Aadhar and other details.';
+
+export const ENROLLMENT_BLOCKED_SESSION_DEACTIVATED_MESSAGE =
+  'Your account has been deactivated. You cannot enroll until an admin reactivates your account. Please contact Khelgaon admin.';
+
+export const ENROLLMENT_BLOCKED_MOBILE_DEACTIVATED_MESSAGE =
+  'This mobile number is linked to deactivated account(s). Enrollment is not allowed until an admin reactivates the account. Please contact Khelgaon admin.';
+
+export const ENROLLMENT_BLOCKED_STUDENT_DEACTIVATED_MESSAGE =
+  'This student account is deactivated. An admin must reactivate the account before enrollment.';
 
 export const MEMBER_FEE_DISCOUNT_PERCENT = 50;
 

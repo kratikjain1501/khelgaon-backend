@@ -20,6 +20,7 @@ import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import type { JwtPayload } from '../../../common/types/jwt-payload.type';
 import { CalculateBookingFeesDto } from './dto/calculate-booking-fees.dto';
 import { CheckSlotAvailabilityDto } from './dto/check-slot-availability.dto';
+import { HouseholdBookingOptionsDto } from './dto/household-booking-options.dto';
 import { InitiateBookingVerificationDto } from './dto/initiate-booking-verification.dto';
 import { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
 import { CompleteBookingAfterPaymentDto } from './dto/complete-booking-after-payment.dto';
@@ -57,6 +58,16 @@ export class BookingsController {
     @Req() req: { user?: JwtPayload },
   ) {
     return this.bookingsService.initiateBookingVerification(dto, req.user);
+  }
+
+  @Post('household-options')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary:
+      'List linked accounts on the verified mobile for booking prefill',
+  })
+  householdOptions(@Body() dto: HouseholdBookingOptionsDto) {
+    return this.bookingsService.getHouseholdBookingOptions(dto);
   }
 
   @Post('public')

@@ -5,7 +5,18 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, count, desc, eq, gte, ilike, inArray, lte, or } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  lte,
+  or,
+} from 'drizzle-orm';
 import { buildPaginatedMeta } from '../../common/types/paginated-response.type';
 import {
   buildXlsxBuffer,
@@ -16,18 +27,26 @@ import {
   hashUatTestLoginPassword,
   isUatTestLoginEnabled,
 } from '../../common/utils/uat-test-login.util';
-import { AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE } from '../../common/constants/enrollment.constants';
+import {
+  AADHAR_LINKED_TO_OTHER_MOBILE_MESSAGE,
+  MEMBER_FEE_DISCOUNT_PERCENT,
+} from '../../common/constants/enrollment.constants';
+import { AuthorizationService } from '../auth/authorization.service';
 import {
   COACH_ROLE,
   MEMBER_ROLE,
+  STUDENT_ROLE,
+  STAFF_ROLE,
   SUPER_ADMIN_ROLE,
 } from '../../common/constants/role.constants';
+import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { assertNoReferences } from '../../common/utils/reference-guard.util';
 import { DatabaseService } from '../../database/database.service';
 import {
   bookings,
   enrollment,
   enrollmentActionLog,
+  familyMember,
   paymentTransaction,
   role,
   sports,
@@ -45,13 +64,31 @@ const ADMIN_ASSIGNABLE_ROLE_NAMES = [
   SUPER_ADMIN_ROLE,
   COACH_ROLE,
   MEMBER_ROLE,
+  STAFF_ROLE,
 ] as const;
+
+export type MobileProfileOption = {
+  userId: number | null;
+  familyMemberId: number | null;
+  name: string;
+  aadharNo: string;
+  relationship: string;
+  isSelf: boolean;
+  canEnrollOnThisMobile: boolean;
+  fatherName: string;
+  address: string | null;
+  bloodGroup: string | null;
+  pincode: string | null;
+  dateOfBirth: string | null;
+  emergencyNumber: string | null;
+};
 
 @Injectable()
 export class UserService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly userDetailService: UserDetailService,
+    private readonly authorizationService: AuthorizationService,
   ) {}
 
   private readonly adminUserSelectFields = {
@@ -129,7 +166,7 @@ export class UserService {
       )
     ) {
       throw new BadRequestException(
-        'Only Coach, Super Admin, or Member roles can be assigned from user management',
+        'Only Coach, Super Admin, Member, or Staff roles can be assigned from user management',
       );
     }
 
@@ -745,9 +782,233 @@ export class UserService {
     return deleted;
   }
 
+  private async findMemberUserIdsForMobile(mobileNo: string) {
+    const linkedUsers =
+      await this.authorizationService.findLinkedUsersByMobile(mobileNo);
+
+    if (linkedUsers.length === 0) {
+      return [];
+    }
+
+    const linkedUserIds = linkedUsers.map((linkedUser) => linkedUser.userId);
+
+    const [memberRoleRows, concessionRows] = await Promise.all([
+      this.databaseService.db
+        .select({ userId: userRole.userId })
+        .from(userRole)
+        .innerJoin(role, eq(userRole.roleId, role.roleId))
+        .where(
+          and(
+            inArray(userRole.userId, linkedUserIds),
+            eq(userRole.isDeleted, 0),
+            eq(userRole.isActive, 1),
+            eq(role.roleName, MEMBER_ROLE),
+          ),
+        ),
+      this.databaseService.db
+        .select({ userId: user.userId })
+        .from(user)
+        .where(
+          and(
+            inArray(user.userId, linkedUserIds),
+            eq(user.isDeleted, 0),
+            gte(user.feeConcession, MEMBER_FEE_DISCOUNT_PERCENT),
+          ),
+        ),
+    ]);
+
+    return [
+      ...new Set([
+        ...memberRoleRows.map((row) => row.userId),
+        ...concessionRows.map((row) => row.userId),
+      ]),
+    ];
+  }
+
+  private relationshipLabelForUser(
+    userId: number,
+    profileMobileNo: string,
+    verifiedMobileNo: string,
+    roleNames: string[],
+  ) {
+    if (roleNames.includes(MEMBER_ROLE)) {
+      return profileMobileNo === verifiedMobileNo ? 'Member (Self)' : 'Member';
+    }
+
+    if (roleNames.includes(STUDENT_ROLE)) {
+      return 'Student';
+    }
+
+    if (roleNames.includes(COACH_ROLE)) {
+      return 'Coach';
+    }
+
+    return profileMobileNo === verifiedMobileNo ? 'Self' : 'Linked account';
+  }
+
+  /** Linked accounts and family on a verified mobile (enrollment / booking prefill). */
+  async findMobileProfileOptions(mobileNo: string): Promise<MobileProfileOption[]> {
+    const linkedUsers =
+      await this.authorizationService.findLinkedUsersByMobile(mobileNo);
+    const linkedUserIds = linkedUsers.map((linkedUser) => linkedUser.userId);
+
+    const linkedUserRows =
+      linkedUserIds.length === 0
+        ? []
+        : await this.databaseService.db
+            .select({
+              userId: user.userId,
+              name: user.name,
+              fatherName: user.fatherName,
+              aadharNo: user.aadharNo,
+              mobileNo: user.mobileNo,
+              detailFatherName: userDetail.fatherName,
+              address: userDetail.correspondenceAddress,
+              permanentAddress: userDetail.permanentAddress,
+              bloodGroup: userDetail.bloodGroup,
+              pincode: userDetail.pincode,
+              dateOfBirth: userDetail.dateOfBirth,
+              emergencyNumber: userDetail.emergencyNumber,
+            })
+            .from(user)
+            .leftJoin(userDetail, eq(userDetail.userId, user.userId))
+            .where(
+              and(
+                inArray(user.userId, linkedUserIds),
+                eq(user.isDeleted, 0),
+                eq(user.isActive, 1),
+              ),
+            );
+
+    const roleRows =
+      linkedUserIds.length === 0
+        ? []
+        : await this.databaseService.db
+            .select({
+              userId: userRole.userId,
+              roleName: role.roleName,
+            })
+            .from(userRole)
+            .innerJoin(role, eq(userRole.roleId, role.roleId))
+            .where(
+              and(
+                inArray(userRole.userId, linkedUserIds),
+                eq(userRole.isDeleted, 0),
+                eq(userRole.isActive, 1),
+              ),
+            );
+
+    const rolesByUserId = new Map<number, string[]>();
+
+    for (const row of roleRows) {
+      const existing = rolesByUserId.get(row.userId) ?? [];
+      existing.push(row.roleName);
+      rolesByUserId.set(row.userId, existing);
+    }
+
+    const linkedOptions: MobileProfileOption[] = linkedUserRows.map((row) => ({
+      userId: row.userId,
+      familyMemberId: null,
+      name: row.name,
+      aadharNo: row.aadharNo,
+      relationship: this.relationshipLabelForUser(
+        row.userId,
+        row.mobileNo,
+        mobileNo,
+        rolesByUserId.get(row.userId) ?? [],
+      ),
+      isSelf: row.mobileNo === mobileNo,
+      canEnrollOnThisMobile: true,
+      fatherName: row.detailFatherName?.trim() || row.fatherName,
+      address: row.address?.trim() || row.permanentAddress?.trim() || null,
+      bloodGroup: row.bloodGroup ?? null,
+      pincode: row.pincode ?? null,
+      dateOfBirth: row.dateOfBirth ?? null,
+      emergencyNumber: row.emergencyNumber ?? null,
+    }));
+
+    const memberUserIds = await this.findMemberUserIdsForMobile(mobileNo);
+    const seenAadhars = new Set(
+      linkedOptions.map((option) => option.aadharNo),
+    );
+
+    if (memberUserIds.length === 0) {
+      return linkedOptions.sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    const familyRows = await this.databaseService.db
+      .select()
+      .from(familyMember)
+      .where(
+        and(
+          inArray(familyMember.memberUserId, memberUserIds),
+          eq(familyMember.isDeleted, 0),
+          eq(familyMember.isActive, 1),
+        ),
+      );
+
+    const familyOptions: MobileProfileOption[] = familyRows
+      .filter((row) => !seenAadhars.has(row.aadharNo))
+      .map((row) => ({
+        userId: null,
+        familyMemberId: row.familyMemberId,
+        name: row.name,
+        aadharNo: row.aadharNo,
+        relationship: row.relationshipLabel?.trim() || 'Family member',
+        isSelf: false,
+        canEnrollOnThisMobile: row.mobileNo === mobileNo,
+        fatherName: row.fatherName?.trim() || '—',
+        address: row.address?.trim() || null,
+        bloodGroup: row.bloodGroup ?? null,
+        pincode: row.pincode ?? null,
+        dateOfBirth: row.dateOfBirth ?? null,
+        emergencyNumber: row.emergencyNumber ?? null,
+      }));
+
+    return [...linkedOptions, ...familyOptions].sort((a, b) => {
+      if (a.isSelf !== b.isSelf) {
+        return a.isSelf ? -1 : 1;
+      }
+
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  private async isUserLinkedToVerifiedMobile(
+    userId: number,
+    profileMobileNo: string,
+    verifiedMobileNo: string,
+  ) {
+    if (profileMobileNo === verifiedMobileNo) {
+      return true;
+    }
+
+    const linkedUsers =
+      await this.authorizationService.findLinkedUsersByMobile(verifiedMobileNo);
+
+    if (linkedUsers.some((linkedUser) => linkedUser.userId === userId)) {
+      return true;
+    }
+
+    const [enrollmentLink] = await this.databaseService.db
+      .select({ enrollmentId: enrollment.enrollmentId })
+      .from(enrollment)
+      .where(
+        and(
+          eq(enrollment.userId, userId),
+          eq(enrollment.mobileNo, verifiedMobileNo),
+          eq(enrollment.isDeleted, 0),
+        ),
+      )
+      .limit(1);
+
+    return Boolean(enrollmentLink);
+  }
+
   async lookupByAadharForVerifiedSession(
     aadharNo: string,
     verifiedMobileNo: string,
+    actingUser?: JwtPayload,
   ) {
     const result = await this.lookupByAadhar(aadharNo);
 
@@ -755,8 +1016,35 @@ export class UserService {
       return result;
     }
 
-    if (result.user.mobileNo !== verifiedMobileNo) {
-      throw new ConflictException(AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE);
+    const isSuperAdminActor =
+      actingUser?.roles?.some((role) => role.roleName === SUPER_ADMIN_ROLE) ??
+      false;
+
+    if (isSuperAdminActor) {
+      return result;
+    }
+
+    const [aadharUser] = await this.databaseService.db
+      .select({ userId: user.userId })
+      .from(user)
+      .where(and(eq(user.aadharNo, aadharNo), eq(user.isDeleted, 0)))
+      .limit(1);
+
+    const allowed =
+      aadharUser &&
+      (await this.isUserLinkedToVerifiedMobile(
+        aadharUser.userId,
+        result.user.mobileNo,
+        verifiedMobileNo,
+      ));
+
+    if (!allowed) {
+      return {
+        found: false,
+        user: null,
+        aadharLinkedToOtherMobile: true as const,
+        message: AADHAR_LINKED_TO_OTHER_MOBILE_MESSAGE,
+      };
     }
 
     return result;
@@ -817,5 +1105,44 @@ export class UserService {
         hasProfilePhoto: Boolean(existingUser.photoUrl?.trim()),
       },
     };
+  }
+
+  /** Active coaches for the public contact page. */
+  async listPublicCoaches() {
+    const [coachRole] = await this.databaseService.db
+      .select({ roleId: role.roleId })
+      .from(role)
+      .where(and(eq(role.roleName, COACH_ROLE), eq(role.isDeleted, 0)))
+      .limit(1);
+
+    if (!coachRole) {
+      return [];
+    }
+
+    const rows = await this.databaseService.db
+      .select({
+        name: user.name,
+        mobileNo: user.mobileNo,
+        sportsName: sports.sportsName,
+      })
+      .from(user)
+      .innerJoin(
+        userRole,
+        and(
+          eq(userRole.userId, user.userId),
+          eq(userRole.roleId, coachRole.roleId),
+          eq(userRole.isDeleted, 0),
+          eq(userRole.isActive, 1),
+        ),
+      )
+      .leftJoin(sports, eq(userRole.sportsId, sports.sportsId))
+      .where(and(eq(user.isDeleted, 0), eq(user.isActive, 1)))
+      .orderBy(asc(sports.sportsName), asc(user.name));
+
+    return rows.map((row) => ({
+      name: row.name,
+      mobileNo: row.mobileNo,
+      sportsName: row.sportsName?.trim() || 'General',
+    }));
   }
 }
