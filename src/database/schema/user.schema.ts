@@ -13,6 +13,7 @@ export const user = pgTable(
     mobileNo: text('mobile_no').notNull(),
     name: text('name').notNull(),
     fatherName: text('father_name').notNull(),
+    post: text('post'),
     feeConcession: integer('fee_concession').notNull(),
     publicProfileId: text('public_profile_id').notNull(),
     ...defaultColumns,

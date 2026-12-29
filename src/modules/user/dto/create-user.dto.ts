@@ -47,6 +47,16 @@ export class CreateUserDto extends AuditCreateFieldsDto {
   @IsString()
   fatherName?: string;
 
+  @ApiPropertyOptional({
+    example: 'Captain',
+    description: 'Optional designation shown on ID card when set',
+  })
+  @IsOptional()
+  @TrimString()
+  @IsString()
+  @MaxLength(80)
+  post?: string;
+
   @ApiProperty({ example: 1 })
   @IsInt()
   @Min(1)

@@ -201,6 +201,28 @@ export class EnrollmentController {
     return this.enrollmentService.findAllAdmin(query, req.user);
   }
 
+  @Get('filter-slots')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequireAnyPermissions(
+    PERMISSIONS.ENROLLMENTS_MANAGE,
+    PERMISSIONS.ENROLLMENTS_READ_ASSIGNED_SPORT,
+  )
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'List slots for enrollment filters (after sport is selected)',
+  })
+  @ApiQuery({ name: 'sportsId', required: false, type: Number })
+  findFilterSlots(
+    @Query('sportsId', new ParseIntPipe({ optional: true }))
+    sportsId: number | undefined,
+    @Req() req: { user: JwtPayload },
+  ) {
+    return this.enrollmentService.findSlotsForAdminFilter(
+      sportsId,
+      req.user,
+    );
+  }
+
   @Get('export')
   @UseGuards(JwtAuthGuard, PermissionsGuard, SuperAdminGuard)
   @RequirePermissions(PERMISSIONS.ENROLLMENTS_MANAGE)

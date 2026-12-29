@@ -47,6 +47,12 @@ export const SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE =
 export const ENROLLMENT_ACTIVATE_SLOT_CAPACITY_FULL_MESSAGE =
   'Cannot activate: this slot is already at full capacity for the sport. Another student took the seat while this enrollment was inactive.';
 
+export const ENROLLMENT_CHECKOUT_ALREADY_FULFILLED_MESSAGE =
+  'This payment order was already fulfilled. Resync cannot create another enrollment for the same gateway order.';
+
+export const ENROLLMENT_GATEWAY_PAYMENT_WITHOUT_ENROLLMENT_MESSAGE =
+  'This payment order is already marked paid but no enrollment is linked. Contact Super Admin — do not run resync again without fixing data.';
+
 export const MEMBER_FEE_DISCOUNT_PERCENT = 50;
 
 export const ENROLLMENT_CHECKOUT_TOKEN_TYPE = 'enrollment_checkout';

@@ -43,10 +43,13 @@ import {
   OTP_SENT_TO_MOBILE_MESSAGE,
   SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE,
   ENROLLMENT_ACTIVATE_SLOT_CAPACITY_FULL_MESSAGE,
+  ENROLLMENT_CHECKOUT_ALREADY_FULFILLED_MESSAGE,
+  ENROLLMENT_GATEWAY_PAYMENT_WITHOUT_ENROLLMENT_MESSAGE,
   ENROLLMENT_EXTEND_INACTIVE_MESSAGE,
   ENROLLMENT_ACTIVATE_BLOCKED_ACTIVE_SEAT_MESSAGE,
 } from '../../common/constants/enrollment.constants';
 import {
+  countActivePaidEnrollmentSeatsBySlot,
   countOccupyingEnrollmentsBySlot,
   slotHasEnrollmentCapacity,
 } from '../../common/utils/enrollment-slot-capacity.util';
@@ -239,6 +242,7 @@ export class EnrollmentService {
     startDate: enrollment.startDate,
     endDate: enrollment.endDate,
     slotId: enrollment.slotId,
+    slotName: slot.description,
     periodId: enrollment.periodId,
     sportsId: enrollment.sportsId,
     categoryId: enrollment.categoryId,
@@ -312,42 +316,22 @@ export class EnrollmentService {
     }
   }
 
-  private enrollmentWouldOccupySlotWhenActivated(record: {
-    transactionStatus: string | null;
-    endDate: string;
-  }) {
-    const status = record.transactionStatus?.trim() ?? '';
-
-    return (
-      (status === 'Paid' || status === 'Pending') &&
-      record.endDate >= this.formatDate(new Date())
-    );
-  }
-
+  /** Inactive row not counted; re-activate needs a free seat in the slot. */
   private async slotHasRoomForActivation(slotId: number, sportsId: number) {
     const sport = await this.sportsService.findOne(sportsId);
-    const occupancy = await countOccupyingEnrollmentsBySlot(
+    const occupancy = await countActivePaidEnrollmentSeatsBySlot(
       this.databaseService.db,
       [slotId],
     );
+    const occupied = occupancy.get(slotId) ?? 0;
 
-    return slotHasEnrollmentCapacity(
-      occupancy.get(slotId) ?? 0,
-      sport.capacity,
-    );
+    return slotHasEnrollmentCapacity(occupied, sport.capacity);
   }
 
-  /** Inactive enrollments are excluded from occupancy; activation adds one active seat. */
   private async assertSlotCapacityForActivation(record: {
     slotId: number;
     sportsId: number;
-    transactionStatus: string | null;
-    endDate: string;
   }) {
-    if (!this.enrollmentWouldOccupySlotWhenActivated(record)) {
-      return;
-    }
-
     if (!(await this.slotHasRoomForActivation(record.slotId, record.sportsId))) {
       throw new ConflictException(ENROLLMENT_ACTIVATE_SLOT_CAPACITY_FULL_MESSAGE);
     }
@@ -949,19 +933,10 @@ export class EnrollmentService {
       record.enrollmentId,
     );
 
-    let slotHasRoom = true;
-
-    if (
-      this.enrollmentWouldOccupySlotWhenActivated({
-        transactionStatus: record.transactionStatus ?? null,
-        endDate: record.endDate,
-      })
-    ) {
-      slotHasRoom = await this.slotHasRoomForActivation(
-        record.slotId,
-        record.sportsId,
-      );
-    }
+    const slotHasRoom = await this.slotHasRoomForActivation(
+      record.slotId,
+      record.sportsId,
+    );
 
     return {
       canExtend: false,
@@ -2138,7 +2113,45 @@ export class EnrollmentService {
     };
   }
 
+  private buildFulfillmentByEnrollmentResult(
+    existingEnrollment: typeof enrollment.$inferSelect,
+    transactionId: number | null,
+  ) {
+    return {
+      enrollment: existingEnrollment,
+      feeQuote: null,
+      userId: existingEnrollment.userId,
+      roleId: null,
+      sportsId: existingEnrollment.sportsId,
+      transactionId,
+      alreadyFulfilled: true as const,
+    };
+  }
+
   private async findEnrollmentFulfillmentByGatewayOrder(gatewayOrderId: string) {
+    const checkout =
+      await this.paymentCheckoutService.findByGatewayOrderId(gatewayOrderId);
+
+    if (checkout?.fulfillmentReferenceId != null) {
+      const [fromCheckoutRef] = await this.databaseService.db
+        .select()
+        .from(enrollment)
+        .where(
+          and(
+            eq(enrollment.enrollmentId, checkout.fulfillmentReferenceId),
+            eq(enrollment.isDeleted, 0),
+          ),
+        )
+        .limit(1);
+
+      if (fromCheckoutRef) {
+        return this.buildFulfillmentByEnrollmentResult(
+          fromCheckoutRef,
+          fromCheckoutRef.transactionId ?? null,
+        );
+      }
+    }
+
     const [paidTransaction] = await this.databaseService.db
       .select()
       .from(paymentTransaction)
@@ -2170,15 +2183,41 @@ export class EnrollmentService {
       return null;
     }
 
-    return {
-      enrollment: existingEnrollment,
-      feeQuote: null,
-      userId: existingEnrollment.userId,
-      roleId: null,
-      sportsId: existingEnrollment.sportsId,
-      transactionId: paidTransaction.transactionId,
-      alreadyFulfilled: true as const,
-    };
+    return this.buildFulfillmentByEnrollmentResult(
+      existingEnrollment,
+      paidTransaction.transactionId,
+    );
+  }
+
+  private async assertGatewayOrderMayCreateEnrollment(gatewayOrderId: string) {
+    const checkout =
+      await this.paymentCheckoutService.findByGatewayOrderId(gatewayOrderId);
+
+    if (checkout?.status === 'completed') {
+      throw new ConflictException(ENROLLMENT_CHECKOUT_ALREADY_FULFILLED_MESSAGE);
+    }
+
+    if (checkout?.fulfillmentReferenceId != null) {
+      throw new ConflictException(ENROLLMENT_CHECKOUT_ALREADY_FULFILLED_MESSAGE);
+    }
+
+    const [paidTransaction] = await this.databaseService.db
+      .select({ transactionId: paymentTransaction.transactionId })
+      .from(paymentTransaction)
+      .where(
+        and(
+          eq(paymentTransaction.gatewayOrderId, gatewayOrderId),
+          eq(paymentTransaction.status, 'Paid'),
+          eq(paymentTransaction.isDeleted, 0),
+        ),
+      )
+      .limit(1);
+
+    if (paidTransaction) {
+      throw new ConflictException(
+        ENROLLMENT_GATEWAY_PAYMENT_WITHOUT_ENROLLMENT_MESSAGE,
+      );
+    }
   }
 
   async initiateRenewalCheckout(
@@ -2489,6 +2528,8 @@ export class EnrollmentService {
       return existingFulfillment;
     }
 
+    await this.assertGatewayOrderMayCreateEnrollment(gatewayOrderId);
+
     const checkout =
       await this.paymentCheckoutService.findByGatewayOrderId(gatewayOrderId);
 
@@ -2778,6 +2819,7 @@ export class EnrollmentService {
     startDate: string;
     endDate: string;
     slotId: number;
+    slotName?: string | null;
     periodId: number;
     sportsId: number;
     categoryId?: number | null;
@@ -2803,6 +2845,7 @@ export class EnrollmentService {
       fatherName: record.fatherName,
       mobileNo: record.mobileNo,
       slotId: record.slotId,
+      slotName: record.slotName ?? null,
       sportsId: record.sportsId,
       sportsName: record.sportsName ?? null,
       categoryId: record.categoryId ?? null,
@@ -2832,6 +2875,7 @@ export class EnrollmentService {
     startDate: string;
     endDate: string;
     slotId: number;
+    slotName?: string | null;
     periodId: number;
     sportsId: number;
     categoryId?: number | null;
@@ -2881,6 +2925,30 @@ export class EnrollmentService {
     }
 
     return requestedSportsId;
+  }
+
+  async findSlotsForAdminFilter(
+    requestedSportsId: number | undefined,
+    actingUser?: JwtPayload,
+  ) {
+    const sportsId = this.resolveCoachSportsFilter(
+      actingUser,
+      requestedSportsId,
+    );
+
+    if (sportsId === undefined) {
+      throw new BadRequestException('Select a sport to load slots');
+    }
+
+    return this.databaseService.db
+      .select({
+        slotId: slot.slotId,
+        description: slot.description,
+        isActive: slot.isActive,
+      })
+      .from(slot)
+      .where(and(eq(slot.sportsId, sportsId), eq(slot.isDeleted, 0)))
+      .orderBy(slot.description);
   }
 
   async findAllAdmin(
@@ -2969,6 +3037,7 @@ export class EnrollmentService {
         sportsSubCategory,
         eq(enrollment.categoryId, sportsSubCategory.categoryId),
       )
+      .leftJoin(slot, eq(enrollment.slotId, slot.slotId))
       .where(whereClause)
       .orderBy(desc(enrollment.createdOn), desc(enrollment.enrollmentId))
       .limit(query.limit)
@@ -3003,7 +3072,7 @@ export class EnrollmentService {
       { header: 'Sport', value: (row) => row.sportsName },
       { header: 'Category', value: (row) => row.categoryName },
       { header: 'Period', value: (row) => row.periodName },
-      { header: 'Slot ID', value: (row) => row.slotId },
+      { header: 'Slot', value: (row) => row.slotName ?? row.slotId },
       { header: 'Registration Date', value: (row) => row.registrationDate },
       { header: 'Start Date', value: (row) => row.startDate },
       { header: 'End Date', value: (row) => row.endDate },
@@ -3202,8 +3271,6 @@ export class EnrollmentService {
     await this.assertSlotCapacityForActivation({
       slotId: record.slotId,
       sportsId: record.sportsId,
-      transactionStatus: record.transactionStatus,
-      endDate: record.endDate,
     });
 
     await this.databaseService.db
@@ -3268,6 +3335,7 @@ export class EnrollmentService {
         sportsSubCategory,
         eq(enrollment.categoryId, sportsSubCategory.categoryId),
       )
+      .leftJoin(slot, eq(enrollment.slotId, slot.slotId))
       .where(
         and(
           eq(enrollment.enrollmentId, id),

@@ -97,6 +97,7 @@ export class UserService {
     aadharNo: user.aadharNo,
     mobileNo: user.mobileNo,
     fatherName: user.fatherName,
+    post: user.post,
     feeConcession: user.feeConcession,
     isActive: user.isActive,
     createdOn: user.createdOn,
@@ -111,6 +112,7 @@ export class UserService {
     aadharNo: string;
     mobileNo: string;
     fatherName: string;
+    post?: string | null;
     feeConcession: number;
     isActive: number;
     createdOn: Date | null;
@@ -120,12 +122,15 @@ export class UserService {
     sportsName?: string | null;
     photoUrl?: string | null;
   }) {
+    const post = record.post?.trim() || null;
+
     return {
       userId: record.userId,
       name: record.name,
       aadharNo: record.aadharNo,
       mobileNo: record.mobileNo,
       fatherName: record.fatherName,
+      post,
       feeConcession: record.feeConcession,
       isActive: record.isActive,
       createdOn: record.createdOn?.toISOString() ?? null,
@@ -346,6 +351,7 @@ export class UserService {
         mobileNo: dto.mobileNo,
         name: dto.name,
         fatherName: dto.fatherName?.trim() || '—',
+        post: dto.post?.trim() || null,
         roleId: dto.roleId,
         feeConcession: dto.feeConcession ?? 0,
         publicProfileId: generatePublicProfileId(),
@@ -503,6 +509,7 @@ export class UserService {
       { header: 'Name', value: (row) => row.name },
       { header: 'Aadhar', value: (row) => row.aadharNo },
       { header: 'Mobile', value: (row) => row.mobileNo },
+      { header: 'Post', value: (row) => row.post },
       { header: 'Role', value: (row) => row.roleName },
       { header: 'Sport', value: (row) => row.sportsName },
       { header: 'Status', value: (row) => (row.isActive === 1 ? 'Active' : 'Inactive') },
@@ -558,6 +565,9 @@ export class UserService {
         ...(dto.mobileNo !== undefined && { mobileNo: dto.mobileNo }),
         ...(dto.name !== undefined && { name: dto.name }),
         ...(dto.fatherName !== undefined && { fatherName: dto.fatherName }),
+        ...(dto.post !== undefined && {
+          post: dto.post.trim() || null,
+        }),
         ...(dto.feeConcession !== undefined && {
           feeConcession: dto.feeConcession,
         }),

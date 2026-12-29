@@ -38,6 +38,7 @@ export type IdCardDto = {
   displayId: string;
   sportName: string | null;
   photoUrl: string;
+  post: string | null;
   verifyUrl: string;
 };
 
@@ -188,6 +189,7 @@ export class IdCardsService {
         publicProfileId: user.publicProfileId,
         name: user.name,
         fatherName: user.fatherName,
+        post: user.post,
         aadharNo: user.aadharNo,
         mobileNo: user.mobileNo,
         isActive: user.isActive,
@@ -232,6 +234,7 @@ export class IdCardsService {
       displayId: `MPKG-${profile.userId}`,
       sportName,
       photoUrl: profile.photoUrl?.trim() || this.resolveDefaultPhotoUrl(),
+      post: profile.post?.trim() || null,
       verifyUrl: this.buildVerifyUrl(profile.publicProfileId, roleName),
     };
   }
