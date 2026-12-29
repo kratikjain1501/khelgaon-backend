@@ -42,6 +42,13 @@ export class ListEnrollmentsQueryDto {
   @Min(1)
   sportsId?: number;
 
+  @ApiPropertyOptional({ example: 3 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  slotId?: number;
+
   @ApiPropertyOptional({ example: '2026-01-01' })
   @IsOptional()
   @IsDateString()

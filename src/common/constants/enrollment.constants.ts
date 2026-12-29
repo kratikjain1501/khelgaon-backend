@@ -44,6 +44,9 @@ export const ENROLLMENT_ACTIVATE_BLOCKED_ACTIVE_SEAT_MESSAGE =
 export const SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE =
   'This slot is full for the selected sport. Please choose another slot or contact Khelgaon admin.';
 
+export const ENROLLMENT_ACTIVATE_SLOT_CAPACITY_FULL_MESSAGE =
+  'Cannot activate: this slot is already at full capacity for the sport. Another student took the seat while this enrollment was inactive.';
+
 export const MEMBER_FEE_DISCOUNT_PERCENT = 50;
 
 export const ENROLLMENT_CHECKOUT_TOKEN_TYPE = 'enrollment_checkout';

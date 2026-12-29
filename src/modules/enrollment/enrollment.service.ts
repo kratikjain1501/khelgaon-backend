@@ -42,6 +42,7 @@ import {
   ENROLLMENT_BLOCKED_STUDENT_DEACTIVATED_MESSAGE,
   OTP_SENT_TO_MOBILE_MESSAGE,
   SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE,
+  ENROLLMENT_ACTIVATE_SLOT_CAPACITY_FULL_MESSAGE,
   ENROLLMENT_EXTEND_INACTIVE_MESSAGE,
   ENROLLMENT_ACTIVATE_BLOCKED_ACTIVE_SEAT_MESSAGE,
 } from '../../common/constants/enrollment.constants';
@@ -308,6 +309,47 @@ export class EnrollmentService {
       )
     ) {
       throw new ConflictException(SLOT_ENROLLMENT_CAPACITY_FULL_MESSAGE);
+    }
+  }
+
+  private enrollmentWouldOccupySlotWhenActivated(record: {
+    transactionStatus: string | null;
+    endDate: string;
+  }) {
+    const status = record.transactionStatus?.trim() ?? '';
+
+    return (
+      (status === 'Paid' || status === 'Pending') &&
+      record.endDate >= this.formatDate(new Date())
+    );
+  }
+
+  private async slotHasRoomForActivation(slotId: number, sportsId: number) {
+    const sport = await this.sportsService.findOne(sportsId);
+    const occupancy = await countOccupyingEnrollmentsBySlot(
+      this.databaseService.db,
+      [slotId],
+    );
+
+    return slotHasEnrollmentCapacity(
+      occupancy.get(slotId) ?? 0,
+      sport.capacity,
+    );
+  }
+
+  /** Inactive enrollments are excluded from occupancy; activation adds one active seat. */
+  private async assertSlotCapacityForActivation(record: {
+    slotId: number;
+    sportsId: number;
+    transactionStatus: string | null;
+    endDate: string;
+  }) {
+    if (!this.enrollmentWouldOccupySlotWhenActivated(record)) {
+      return;
+    }
+
+    if (!(await this.slotHasRoomForActivation(record.slotId, record.sportsId))) {
+      throw new ConflictException(ENROLLMENT_ACTIVATE_SLOT_CAPACITY_FULL_MESSAGE);
     }
   }
 
@@ -885,7 +927,10 @@ export class EnrollmentService {
     enrollmentId: number;
     aadharNo: string;
     sportsId: number;
+    slotId: number;
     isActive: number;
+    transactionStatus?: string | null;
+    endDate: string;
   }) {
     const canExtend = record.isActive === 1;
 
@@ -904,9 +949,23 @@ export class EnrollmentService {
       record.enrollmentId,
     );
 
+    let slotHasRoom = true;
+
+    if (
+      this.enrollmentWouldOccupySlotWhenActivated({
+        transactionStatus: record.transactionStatus ?? null,
+        endDate: record.endDate,
+      })
+    ) {
+      slotHasRoom = await this.slotHasRoomForActivation(
+        record.slotId,
+        record.sportsId,
+      );
+    }
+
     return {
       canExtend: false,
-      canActivate: !activeSeatElsewhere && !superseded,
+      canActivate: !activeSeatElsewhere && !superseded && slotHasRoom,
     };
   }
 
@@ -2849,6 +2908,10 @@ export class EnrollmentService {
       conditions.push(eq(enrollment.sportsId, sportsId));
     }
 
+    if (query.slotId !== undefined) {
+      conditions.push(eq(enrollment.slotId, query.slotId));
+    }
+
     if (query.startDateFrom) {
       conditions.push(gte(enrollment.startDate, query.startDateFrom));
     }
@@ -2940,6 +3003,7 @@ export class EnrollmentService {
       { header: 'Sport', value: (row) => row.sportsName },
       { header: 'Category', value: (row) => row.categoryName },
       { header: 'Period', value: (row) => row.periodName },
+      { header: 'Slot ID', value: (row) => row.slotId },
       { header: 'Registration Date', value: (row) => row.registrationDate },
       { header: 'Start Date', value: (row) => row.startDate },
       { header: 'End Date', value: (row) => row.endDate },
@@ -3134,6 +3198,13 @@ export class EnrollmentService {
     }
 
     await this.assertEnrollmentUserAccountActive(record.userId);
+
+    await this.assertSlotCapacityForActivation({
+      slotId: record.slotId,
+      sportsId: record.sportsId,
+      transactionStatus: record.transactionStatus,
+      endDate: record.endDate,
+    });
 
     await this.databaseService.db
       .update(enrollment)
