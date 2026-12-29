@@ -859,7 +859,7 @@ export class BookingsService {
     }
 
     const orderId = buildCheckoutGatewayOrderId();
-    const expiresAt = new Date(Date.now() + 45 * 60 * 1000);
+    const expiresAt = this.paymentCheckoutService.buildCheckoutExpiresAt();
 
     await this.paymentCheckoutService.createInitiatedCheckout({
       gatewayOrderId: orderId,
@@ -916,7 +916,7 @@ export class BookingsService {
         mobileNo,
         existingBookingId: bookingId,
       } satisfies BookingCheckoutJwt,
-      { expiresIn: '45m' as const },
+      { expiresIn: this.paymentCheckoutService.getCheckoutJwtExpiresIn() },
     );
 
     return {

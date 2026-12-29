@@ -4,9 +4,19 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, gt, lt, or, sql } from 'drizzle-orm';
+import { ConfigService } from '@nestjs/config';
+import { and, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import { DatabaseService } from '../../database/database.service';
 import { paymentCheckout } from '../../database/schema';
+import {
+  buildPaymentCheckoutExpiresAt,
+  PAYMENT_CHECKOUT_IN_PROGRESS_CODE,
+  paymentCheckoutJwtExpiresIn,
+} from './payment-checkout-ttl.util';
+import {
+  mapHdfcOrderStatusToPaymentStatus,
+  normalizeHdfcOrderStatus,
+} from './hdfc-payment-status.util';
 
 export type PaymentCheckoutContext = 'enrollment' | 'booking';
 
@@ -18,9 +28,33 @@ export type PaymentCheckoutStatus =
   | 'cancelled'
   | 'failed';
 
+export type PaymentFulfillmentRecoveryRow = {
+  checkoutId: number;
+  gatewayOrderId: string;
+  context: PaymentCheckoutContext;
+  mobileNo: string;
+  aadharNo: string | null;
+  studentName: string | null;
+  amount: string;
+  gatewayStatus: string | null;
+  checkoutStatus: string;
+  createdOn: Date | null;
+};
+
 @Injectable()
 export class PaymentCheckoutService {
-  constructor(private readonly databaseService: DatabaseService) {}
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly configService: ConfigService,
+  ) {}
+
+  buildCheckoutExpiresAt() {
+    return buildPaymentCheckoutExpiresAt(this.configService);
+  }
+
+  getCheckoutJwtExpiresIn() {
+    return paymentCheckoutJwtExpiresIn(this.configService);
+  }
 
   async createInitiatedCheckout(input: {
     gatewayOrderId: string;
@@ -228,10 +262,99 @@ export class PaymentCheckoutService {
     const duplicate = await this.findActiveDuplicateCheckout(input);
 
     if (duplicate) {
-      throw new ConflictException(
-        `A payment is already in progress (order ${duplicate.gatewayOrderId}). Complete or wait for it to expire before starting again.`,
-      );
+      throw new ConflictException({
+        message:
+          'A payment is already in progress for this enrollment. Please try again after the timer below, or complete payment on the bank page you already opened.',
+        code: PAYMENT_CHECKOUT_IN_PROGRESS_CODE,
+        gatewayOrderId: duplicate.gatewayOrderId,
+        expiresAt: duplicate.expiresAt.toISOString(),
+      });
     }
+  }
+
+  private resolvePayloadString(
+    payload: unknown,
+    key: string,
+  ): string | null {
+    if (!payload || typeof payload !== 'object') {
+      return null;
+    }
+
+    const value = (payload as Record<string, unknown>)[key];
+    if (typeof value !== 'string') {
+      return null;
+    }
+
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private gatewayPayloadIndicatesPaid(gatewayLastStatusJson: unknown): boolean {
+    if (!gatewayLastStatusJson || typeof gatewayLastStatusJson !== 'object') {
+      return false;
+    }
+
+    const record = gatewayLastStatusJson as Record<string, unknown>;
+    const status =
+      typeof record.status === 'string'
+        ? record.status
+        : typeof record.order_status === 'string'
+          ? record.order_status
+          : null;
+
+    return mapHdfcOrderStatusToPaymentStatus(status) === 'Paid';
+  }
+
+  async listCheckoutsNeedingFulfillmentRecovery(): Promise<
+    PaymentFulfillmentRecoveryRow[]
+  > {
+    const candidates = await this.databaseService.db
+      .select()
+      .from(paymentCheckout)
+      .where(
+        and(
+          eq(paymentCheckout.isDeleted, 0),
+          isNull(paymentCheckout.fulfillmentReferenceId),
+          sql`${paymentCheckout.gatewayLastStatusJson} is not null`,
+        ),
+      )
+      .orderBy(desc(paymentCheckout.createdOn));
+
+    const rows: PaymentFulfillmentRecoveryRow[] = [];
+
+    for (const checkout of candidates) {
+      if (checkout.status === 'completed') {
+        continue;
+      }
+
+      if (!this.gatewayPayloadIndicatesPaid(checkout.gatewayLastStatusJson)) {
+        continue;
+      }
+
+      const gatewayStatusRaw =
+        checkout.gatewayLastStatusJson &&
+        typeof checkout.gatewayLastStatusJson === 'object'
+          ? (checkout.gatewayLastStatusJson as Record<string, unknown>).status
+          : null;
+
+      rows.push({
+        checkoutId: checkout.checkoutId,
+        gatewayOrderId: checkout.gatewayOrderId,
+        context: checkout.context as PaymentCheckoutContext,
+        mobileNo: checkout.mobileNo,
+        aadharNo: this.resolvePayloadString(checkout.payload, 'aadharNo'),
+        studentName: this.resolvePayloadString(checkout.payload, 'name'),
+        amount: String(checkout.amount),
+        gatewayStatus:
+          typeof gatewayStatusRaw === 'string'
+            ? normalizeHdfcOrderStatus(gatewayStatusRaw)
+            : null,
+        checkoutStatus: checkout.status,
+        createdOn: checkout.createdOn,
+      });
+    }
+
+    return rows;
   }
 
   assertCheckoutOpen(

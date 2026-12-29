@@ -2294,7 +2294,7 @@ export class EnrollmentService {
     });
 
     const orderId = buildCheckoutGatewayOrderId();
-    const expiresAt = new Date(Date.now() + 45 * 60 * 1000);
+    const expiresAt = this.paymentCheckoutService.buildCheckoutExpiresAt();
 
     await this.paymentCheckoutService.createInitiatedCheckout({
       gatewayOrderId: orderId,
@@ -2346,7 +2346,7 @@ export class EnrollmentService {
         periodId: dto.periodId,
         categoryId: dto.categoryId ?? null,
       } satisfies EnrollmentCheckoutJwt,
-      { expiresIn: '45m' as const },
+      { expiresIn: this.paymentCheckoutService.getCheckoutJwtExpiresIn() },
     );
 
     return {
@@ -2531,7 +2531,7 @@ export class EnrollmentService {
       );
     } catch (error) {
       if (error instanceof UnauthorizedException) {
-        // OTP JWT may expire before the 45m checkout window; CHARGED payment is sufficient.
+        // OTP JWT may expire before the checkout window; CHARGED payment is sufficient.
         return;
       }
 

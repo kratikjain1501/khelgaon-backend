@@ -73,5 +73,12 @@ export default () => ({
       process.env.HDFC_SMARTGATEWAY_FETCH_TIMEOUT_MS ?? '30000',
       10,
     ),
+    sessionExpiryInMins: parseInt(
+      process.env.PAYMENT_CHECKOUT_TTL_MINUTES ?? '15',
+      10,
+    ),
+  },
+  paymentCheckout: {
+    ttlMinutes: parseInt(process.env.PAYMENT_CHECKOUT_TTL_MINUTES ?? '15', 10),
   },
 });

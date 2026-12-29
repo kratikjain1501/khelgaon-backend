@@ -697,6 +697,11 @@ export class PaymentsService {
     )!;
     const now = new Date();
 
+    const sessionExpiryInMins = this.configService.get<number>(
+      'hdfcSmartGateway.sessionExpiryInMins',
+      15,
+    );
+
     const session = await this.hdfcClient.createPaymentSession({
       orderId,
       amount,
@@ -712,6 +717,7 @@ export class PaymentsService {
           : 'Khelgaon booking fee'),
       returnUrl,
       udf1: `${dto.context}:${paymentContext.referenceId}`,
+      expiryInMins: sessionExpiryInMins,
     });
 
     const existingMeta = this.parseTransactionMeta(transaction.response);
@@ -775,6 +781,11 @@ export class PaymentsService {
       'hdfcSmartGateway.returnUrl',
     )!;
 
+    const sessionExpiryInMins = this.configService.get<number>(
+      'hdfcSmartGateway.sessionExpiryInMins',
+      15,
+    );
+
     const session = await this.hdfcClient.createPaymentSession({
       orderId,
       amount: formatHdfcAmount(input.amount),
@@ -786,6 +797,7 @@ export class PaymentsService {
       description: input.description,
       returnUrl,
       udf1: input.udf1 ?? 'checkout',
+      expiryInMins: sessionExpiryInMins,
     });
 
     return {
@@ -867,6 +879,10 @@ export class PaymentsService {
     }
 
     return this.reconcileGatewayOrder(gatewayOrderId, { mobileNo });
+  }
+
+  listFulfillmentRecoveryCheckouts() {
+    return this.paymentCheckoutService.listCheckoutsNeedingFulfillmentRecovery();
   }
 
   async reconcileStaleOpenCheckouts(

@@ -21,6 +21,7 @@ export type HdfcCreateSessionInput = {
   description?: string;
   returnUrl: string;
   udf1?: string;
+  expiryInMins?: number;
 };
 
 export type HdfcRefundInput = {
@@ -208,6 +209,13 @@ export class HdfcSmartGatewayClient {
         description: input.description ?? 'Khelgaon payment',
         currency: 'INR',
         ...(input.udf1 ? { udf1: input.udf1 } : {}),
+        ...(input.expiryInMins != null && input.expiryInMins > 0
+          ? {
+              metadata: {
+                expiryInMins: String(Math.floor(input.expiryInMins)),
+              },
+            }
+          : {}),
       },
     );
 

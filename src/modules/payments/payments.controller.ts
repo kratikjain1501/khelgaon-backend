@@ -23,6 +23,7 @@ import { PERMISSIONS } from '../../common/constants/permissions.constants';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import type { JwtPayload } from '../../common/types/jwt-payload.type';
 import { ConfirmHdfcPaymentQueryDto } from './dto/confirm-hdfc-payment.dto';
 import { CreateHdfcPaymentSessionDto } from './dto/create-hdfc-payment-session.dto';
@@ -165,11 +166,24 @@ export class PaymentsController {
     );
   }
 
+  @Get('admin/fulfillment-recovery')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, SuperAdminGuard)
+  @ApiOperation({
+    summary:
+      'Paid at HDFC but enrollment/booking not fulfilled — Super Admin recovery list',
+  })
+  listFulfillmentRecovery() {
+    return this.paymentsService.listFulfillmentRecoveryCheckouts();
+  }
+
   @Post('hdfc/orders/:orderId/sync')
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermissions(PERMISSIONS.PAYMENTS_MANAGE)
-  @ApiOperation({ summary: 'Re-fetch HDFC order status and sync payment' })
+  @UseGuards(JwtAuthGuard, SuperAdminGuard)
+  @ApiOperation({
+    summary:
+      'Re-fetch HDFC order status, update records, and retry fulfillment (Super Admin)',
+  })
   syncGatewayOrder(@Param('orderId') orderId: string) {
     return this.paymentsService.syncByGatewayOrderId(orderId);
   }
