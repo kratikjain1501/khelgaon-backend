@@ -252,6 +252,41 @@ export class PaymentCheckoutService {
     return record ?? null;
   }
 
+  async findActiveBookingCheckout(existingBookingId: number) {
+    const now = new Date();
+
+    const [record] = await this.databaseService.db
+      .select()
+      .from(paymentCheckout)
+      .where(
+        and(
+          eq(paymentCheckout.context, 'booking'),
+          eq(paymentCheckout.isDeleted, 0),
+          or(
+            eq(paymentCheckout.status, 'open'),
+            eq(paymentCheckout.status, 'initiated'),
+          )!,
+          gt(paymentCheckout.expiresAt, now),
+          sql`(${paymentCheckout.payload}->>'existingBookingId')::int = ${existingBookingId}`,
+        ),
+      )
+      .limit(1);
+
+    return record ?? null;
+  }
+
+  private throwCheckoutInProgress(
+    duplicate: typeof paymentCheckout.$inferSelect,
+    message: string,
+  ) {
+    throw new ConflictException({
+      message,
+      code: PAYMENT_CHECKOUT_IN_PROGRESS_CODE,
+      gatewayOrderId: duplicate.gatewayOrderId,
+      expiresAt: duplicate.expiresAt.toISOString(),
+    });
+  }
+
   async assertNoActiveDuplicate(input: {
     context: PaymentCheckoutContext;
     mobileNo: string;
@@ -262,13 +297,21 @@ export class PaymentCheckoutService {
     const duplicate = await this.findActiveDuplicateCheckout(input);
 
     if (duplicate) {
-      throw new ConflictException({
-        message:
-          'A payment is already in progress for this enrollment. Please try again after the timer below, or complete payment on the bank page you already opened.',
-        code: PAYMENT_CHECKOUT_IN_PROGRESS_CODE,
-        gatewayOrderId: duplicate.gatewayOrderId,
-        expiresAt: duplicate.expiresAt.toISOString(),
-      });
+      this.throwCheckoutInProgress(
+        duplicate,
+        'A payment is already in progress for this enrollment. Please try again after the timer below, or complete payment on the bank page you already opened.',
+      );
+    }
+  }
+
+  async assertNoActiveBookingCheckout(existingBookingId: number) {
+    const duplicate = await this.findActiveBookingCheckout(existingBookingId);
+
+    if (duplicate) {
+      this.throwCheckoutInProgress(
+        duplicate,
+        'A payment is already in progress for this slot booking. Please try again after the timer below, or complete payment on the bank page you already opened.',
+      );
     }
   }
 

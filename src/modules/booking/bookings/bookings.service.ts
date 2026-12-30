@@ -858,6 +858,8 @@ export class BookingsService {
       );
     }
 
+    await this.paymentCheckoutService.assertNoActiveBookingCheckout(bookingId);
+
     const orderId = buildCheckoutGatewayOrderId();
     const expiresAt = this.paymentCheckoutService.buildCheckoutExpiresAt();
 
