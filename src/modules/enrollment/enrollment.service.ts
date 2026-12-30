@@ -3413,6 +3413,7 @@ export class EnrollmentService {
         sportsSubCategory,
         eq(enrollment.categoryId, sportsSubCategory.categoryId),
       )
+      .leftJoin(slot, eq(enrollment.slotId, slot.slotId))
       .where(
         and(
           or(
