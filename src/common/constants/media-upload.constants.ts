@@ -11,7 +11,8 @@ export type MediaUploadPurpose =
   | 'achievement'
   | 'gallery'
   | 'member'
-  | 'coach';
+  | 'coach'
+  | 'sport';
 
 export const MEDIA_UPLOAD_PURPOSES: MediaUploadPurpose[] = [
   'student_profile',
@@ -19,6 +20,7 @@ export const MEDIA_UPLOAD_PURPOSES: MediaUploadPurpose[] = [
   'gallery',
   'member',
   'coach',
+  'sport',
 ];
 
 export const ADMIN_MEDIA_UPLOAD_PURPOSES = [
@@ -26,6 +28,7 @@ export const ADMIN_MEDIA_UPLOAD_PURPOSES = [
   'gallery',
   'member',
   'coach',
+  'sport',
 ] as const satisfies readonly MediaUploadPurpose[];
 
 export type AdminMediaUploadPurpose =
@@ -43,6 +46,8 @@ export function mediaFolderForPurpose(purpose: MediaUploadPurpose) {
       return 'khelgaon/members';
     case 'coach':
       return 'khelgaon/coaches';
+    case 'sport':
+      return 'khelgaon/sports';
     default:
       return 'khelgaon/misc';
   }
