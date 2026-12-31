@@ -60,6 +60,7 @@ import {
   SUPER_ADMIN_ROLE,
 } from '../../common/constants/role.constants';
 import type { JwtPayload } from '../../common/types/jwt-payload.type';
+import { hasSuperAdminAccess } from '../../common/utils/super-admin-access.util';
 import { generatePublicProfileId } from '../../common/utils/public-profile-id.util';
 import { ID_CARD_ROLE_LABELS } from '../../common/constants/id-card.constants';
 import {
@@ -907,16 +908,20 @@ export class EnrollmentService {
     return Boolean(row);
   }
 
-  private async resolveEnrollmentManagementFlags(record: {
-    enrollmentId: number;
-    aadharNo: string;
-    sportsId: number;
-    slotId: number;
-    isActive: number;
-    transactionStatus?: string | null;
-    endDate: string;
-  }) {
-    const canExtend = record.isActive === 1;
+  private async resolveEnrollmentManagementFlags(
+    record: {
+      enrollmentId: number;
+      aadharNo: string;
+      sportsId: number;
+      slotId: number;
+      isActive: number;
+      transactionStatus?: string | null;
+      endDate: string;
+    },
+    actingUser?: JwtPayload,
+  ) {
+    const canExtend =
+      record.isActive === 1 && hasSuperAdminAccess(actingUser);
 
     if (record.isActive === 1) {
       return { canExtend, canActivate: false };
@@ -2867,33 +2872,39 @@ export class EnrollmentService {
     };
   }
 
-  private async mapEnrollmentRecordWithManagementFlags(record: {
-    enrollmentId: number;
-    studentName: string;
-    mobileNo: string;
-    registrationDate: string;
-    startDate: string;
-    endDate: string;
-    slotId: number;
-    slotName?: string | null;
-    periodId: number;
-    sportsId: number;
-    categoryId?: number | null;
-    transactionId?: number | null;
-    transactionStatus?: string | null;
-    remarks?: string | null;
-    registrationFee?: string | null;
-    enrollmentFee?: string | null;
-    totalFee?: string | null;
-    isActive: number;
-    userId: number;
-    aadharNo: string;
-    fatherName: string;
-    sportsName?: string | null;
-    periodName?: string | null;
-    categoryName?: string | null;
-  }) {
-    const flags = await this.resolveEnrollmentManagementFlags(record);
+  private async mapEnrollmentRecordWithManagementFlags(
+    record: {
+      enrollmentId: number;
+      studentName: string;
+      mobileNo: string;
+      registrationDate: string;
+      startDate: string;
+      endDate: string;
+      slotId: number;
+      slotName?: string | null;
+      periodId: number;
+      sportsId: number;
+      categoryId?: number | null;
+      transactionId?: number | null;
+      transactionStatus?: string | null;
+      remarks?: string | null;
+      registrationFee?: string | null;
+      enrollmentFee?: string | null;
+      totalFee?: string | null;
+      isActive: number;
+      userId: number;
+      aadharNo: string;
+      fatherName: string;
+      sportsName?: string | null;
+      periodName?: string | null;
+      categoryName?: string | null;
+    },
+    actingUser?: JwtPayload,
+  ) {
+    const flags = await this.resolveEnrollmentManagementFlags(
+      record,
+      actingUser,
+    );
 
     return {
       ...this.mapEnrollmentRecord(record),
@@ -3046,7 +3057,7 @@ export class EnrollmentService {
     return {
       data: await Promise.all(
         records.map((record) =>
-          this.mapEnrollmentRecordWithManagementFlags(record),
+          this.mapEnrollmentRecordWithManagementFlags(record, actingUser),
         ),
       ),
       meta: buildPaginatedMeta(query.page, query.limit, total),
@@ -3142,7 +3153,11 @@ export class EnrollmentService {
     modifiedBy?: number,
     actingUser?: JwtPayload,
   ) {
-    await this.assertCoachCanMutateEnrollment(id, actingUser);
+    if (!hasSuperAdminAccess(actingUser)) {
+      throw new ForbiddenException(
+        'Only Super Admin can extend enrollment validity.',
+      );
+    }
 
     const record = await this.findOne(id);
     await this.assertEnrollmentUserAccountActive(record.userId);
@@ -3185,7 +3200,7 @@ export class EnrollmentService {
       newIsActive: 1,
     });
 
-    return this.getAdminEnrollmentById(id);
+    return this.getAdminEnrollmentById(id, actingUser);
   }
 
   async deactivateEnrollment(
@@ -3223,7 +3238,7 @@ export class EnrollmentService {
       newIsActive: 0,
     });
 
-    return this.getAdminEnrollmentById(id);
+    return this.getAdminEnrollmentById(id, actingUser);
   }
 
   async activateEnrollment(
@@ -3298,7 +3313,7 @@ export class EnrollmentService {
       newIsActive: 1,
     });
 
-    return this.getAdminEnrollmentById(id);
+    return this.getAdminEnrollmentById(id, actingUser);
   }
 
   private async logEnrollmentAction(input: {
@@ -3324,7 +3339,7 @@ export class EnrollmentService {
     });
   }
 
-  private async getAdminEnrollmentById(id: number) {
+  private async getAdminEnrollmentById(id: number, actingUser?: JwtPayload) {
     const [record] = await this.databaseService.db
       .select(this.adminEnrollmentSelectFields)
       .from(enrollment)
@@ -3348,7 +3363,7 @@ export class EnrollmentService {
       throw new NotFoundException(`Enrollment with id ${id} not found`);
     }
 
-    return this.mapEnrollmentRecordWithManagementFlags(record);
+    return this.mapEnrollmentRecordWithManagementFlags(record, actingUser);
   }
 
   async update(id: number, dto: UpdateEnrollmentDto) {

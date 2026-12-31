@@ -314,14 +314,10 @@ export class EnrollmentController {
   }
 
   @Patch(':id/extend-end-date')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequireAnyPermissions(
-    PERMISSIONS.ENROLLMENTS_MANAGE,
-    PERMISSIONS.ENROLLMENTS_READ_ASSIGNED_SPORT,
-  )
+  @UseGuards(JwtAuthGuard, SuperAdminGuard)
   @ApiBearerAuth()
   @ApiOperation({
-    summary: 'Extend payment validity end date (by date or days)',
+    summary: 'Extend payment validity end date (Super Admin only)',
   })
   extendEndDate(
     @Param('id', ParseIntPipe) id: number,
