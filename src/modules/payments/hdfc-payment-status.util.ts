@@ -117,6 +117,29 @@ export function extractGatewayTransactionId(
   return null;
 }
 
+export function extractBankTxnIdFromPaymentResponse(
+  response: string | null | undefined,
+): string | null {
+  if (!response?.trim()) {
+    return null;
+  }
+
+  try {
+    const meta = JSON.parse(response) as Record<string, unknown>;
+    const gateway = meta.gateway;
+
+    if (gateway && typeof gateway === 'object') {
+      return extractGatewayTransactionId(
+        gateway as Record<string, unknown>,
+      );
+    }
+
+    return extractGatewayTransactionId(meta);
+  } catch {
+    return null;
+  }
+}
+
 export function paymentAmountsEqual(
   left: string | number,
   right: string | number,

@@ -4,7 +4,6 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
 import { ensureSiteContentSchema } from './ensure-site-content-schema';
-import { ensureSystemRoles } from './ensure-system-roles';
 
 config({ path: resolve(__dirname, '../../.env') });
 
@@ -45,9 +44,8 @@ async function runMigrations() {
   try {
     await ensureSiteContentSchema(pool);
     await migrate(db, { migrationsFolder: 'src/database/migrations' });
-    await ensureSystemRoles(db);
     console.log('Migrations applied successfully');
-    console.log('System roles verified');
+    console.log('Run npm run db:seed to ensure system roles and super admin user.');
   } finally {
     await pool.end();
   }

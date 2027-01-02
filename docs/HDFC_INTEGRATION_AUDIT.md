@@ -5,6 +5,8 @@
 
 This maps your **payments engineer checklist** to what exists in this repo vs gaps/TODOs.
 
+**HDFC bank security audit (Pghelpdesk):** use **`docs/HDFC_SECURITY_AUDIT_MERCHANT_REPLY.md`** (email template + YES/NO), **`docs/HDFC_SCREENSHOT_CAPTURE_GUIDE.md`**, and **`docs/HDFC_ORDER_STATUS_API_SAMPLE.md`**.
+
 ## Spec mapping
 
 | Requirement | Status | Implementation |

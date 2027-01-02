@@ -3,7 +3,10 @@ import bcrypt from 'bcrypt';
 import { and, eq, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import { SUPER_ADMIN_ROLE } from '../src/common/constants/role.constants';
+import {
+  SUPER_ADMIN_ROLE,
+  SYSTEM_SEEDED_ROLE_NAMES,
+} from '../src/common/constants/role.constants';
 import { ensureSystemRoles } from '../src/database/ensure-system-roles';
 import { generatePublicProfileId } from '../src/common/utils/public-profile-id.util';
 import { role, user, userRole } from '../src/database/schema';
@@ -69,6 +72,9 @@ async function seedSuperAdmin() {
     const now = new Date();
 
     await ensureSystemRoles(db);
+    console.log(
+      `System roles ensured (${SYSTEM_SEEDED_ROLE_NAMES.length}): ${SYSTEM_SEEDED_ROLE_NAMES.join(', ')}`,
+    );
 
     const [adminRole] = await db
       .select()

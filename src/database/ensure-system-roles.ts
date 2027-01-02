@@ -3,7 +3,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { SYSTEM_SEEDED_ROLE_NAMES } from '../common/constants/role.constants';
 import { role } from './schema';
 
-/** Roles created automatically on migrate; must not be deleted. */
+/** System roles — run from db:seed (not migrate). Do not add new role INSERTs in SQL migrations. */
 export async function ensureSystemRoles(db: NodePgDatabase) {
   const now = new Date();
 

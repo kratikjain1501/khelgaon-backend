@@ -30,6 +30,7 @@ import {
   buildXlsxBuffer,
   type SpreadsheetColumn,
 } from '../../common/utils/spreadsheet-export.util';
+import { extractBankTxnIdFromPaymentResponse } from '../payments/hdfc-payment-status.util';
 import {
   AADHAR_NOT_LINKED_TO_MOBILE_MESSAGE,
   alreadyEnrolledInSportMessage,
@@ -3483,11 +3484,13 @@ export class EnrollmentService {
   async findPaymentHistoryByMobile(mobileNo: string) {
     const mobile = mobileNo.trim();
 
-    return this.databaseService.db
+    const rows = await this.databaseService.db
       .select({
         ledgerId: enrollmentPaymentLedger.ledgerId,
         enrollmentId: enrollmentPaymentLedger.enrollmentId,
         transactionId: enrollmentPaymentLedger.transactionId,
+        gatewayOrderId: paymentTransaction.gatewayOrderId,
+        paymentResponse: paymentTransaction.response,
         amount: enrollmentPaymentLedger.amount,
         paidAt: enrollmentPaymentLedger.paidAt,
         coverageStart: enrollmentPaymentLedger.coverageStart,
@@ -3496,6 +3499,7 @@ export class EnrollmentService {
         sportsName: sports.sportsName,
         sportsId: enrollment.sportsId,
         periodName: feePeriod.periodName,
+        mobileNo: enrollment.mobileNo,
       })
       .from(enrollmentPaymentLedger)
       .innerJoin(
@@ -3503,6 +3507,16 @@ export class EnrollmentService {
         eq(enrollmentPaymentLedger.enrollmentId, enrollment.enrollmentId),
       )
       .innerJoin(user, eq(enrollment.userId, user.userId))
+      .leftJoin(
+        paymentTransaction,
+        and(
+          eq(
+            enrollmentPaymentLedger.transactionId,
+            paymentTransaction.transactionId,
+          ),
+          eq(paymentTransaction.isDeleted, 0),
+        ),
+      )
       .leftJoin(sports, eq(enrollment.sportsId, sports.sportsId))
       .leftJoin(feePeriod, eq(enrollment.periodId, feePeriod.periodId))
       .where(
@@ -3514,5 +3528,22 @@ export class EnrollmentService {
         ),
       )
       .orderBy(desc(enrollmentPaymentLedger.paidAt));
+
+    return rows.map((row) => ({
+      ledgerId: row.ledgerId,
+      enrollmentId: row.enrollmentId,
+      transactionId: row.transactionId,
+      gatewayOrderId: row.gatewayOrderId,
+      bankTxnId: extractBankTxnIdFromPaymentResponse(row.paymentResponse),
+      amount: row.amount,
+      paidAt: row.paidAt,
+      coverageStart: row.coverageStart,
+      coverageEnd: row.coverageEnd,
+      studentName: row.studentName,
+      sportsName: row.sportsName,
+      sportsId: row.sportsId,
+      periodName: row.periodName,
+      mobileNo: row.mobileNo,
+    }));
   }
 }

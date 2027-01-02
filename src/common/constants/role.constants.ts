@@ -8,11 +8,13 @@ export const STAFF_ROLE = 'Staff';
 export const EXTERNAL_USER_ROLE = 'External User';
 export const EXTERNAL_USER_ROLE_ID = 7;
 
-/** Seeded on migrate / db:seed; cannot be deleted from the roles API. */
+/** Seeded via npm run db:seed only; cannot be deleted from the roles API. */
 export const SYSTEM_SEEDED_ROLE_NAMES = [
   SUPER_ADMIN_ROLE,
   COACH_ROLE,
   STUDENT_ROLE,
+  MEMBER_ROLE,
+  STAFF_ROLE,
   EXTERNAL_USER_ROLE,
 ] as const;
 

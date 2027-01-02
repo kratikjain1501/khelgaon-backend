@@ -10,12 +10,14 @@ import { DatabaseService } from '../../database/database.service';
 import {
   bookings,
   enrollment,
+  feePeriod,
   paymentTransaction,
   sports,
   user,
 } from '../../database/schema';
 import { SportsService } from '../sports/sports.service';
 import { UserService } from '../user/user.service';
+import { extractBankTxnIdFromPaymentResponse } from '../payments/hdfc-payment-status.util';
 import { CreatePaymentTransactionDto } from './dto/create-payment-transaction.dto';
 import { ListPaymentTransactionsQueryDto } from './dto/list-payment-transactions-query.dto';
 import { UpdatePaymentTransactionDto } from './dto/update-payment-transaction.dto';
@@ -36,6 +38,11 @@ export type AdminPaymentTransactionRow = {
   sportsName: string | null;
   enrollmentId: number | null;
   bookingId: number | null;
+  studentName: string | null;
+  periodName: string | null;
+  coverageStart: string | null;
+  coverageEnd: string | null;
+  bankTxnId: string | null;
 };
 
 @Injectable()
@@ -119,12 +126,17 @@ export class PaymentTransactionService {
         amount: paymentTransaction.amount,
         status: paymentTransaction.status,
         gatewayOrderId: paymentTransaction.gatewayOrderId,
+        response: paymentTransaction.response,
         userId: paymentTransaction.userId,
         userName: user.name,
         mobileNo: user.mobileNo,
         sportsId: paymentTransaction.sportsId,
         sportsName: sports.sportsName,
         enrollmentId: enrollment.enrollmentId,
+        studentName: enrollment.studentName,
+        periodName: feePeriod.periodName,
+        coverageStart: enrollment.startDate,
+        coverageEnd: enrollment.endDate,
         bookingId: bookings.bookingId,
       })
       .from(paymentTransaction)
@@ -137,6 +149,7 @@ export class PaymentTransactionService {
           eq(enrollment.isDeleted, 0),
         ),
       )
+      .leftJoin(feePeriod, eq(enrollment.periodId, feePeriod.periodId))
       .leftJoin(
         bookings,
         eq(bookings.transactionId, paymentTransaction.transactionId),
@@ -163,12 +176,17 @@ export class PaymentTransactionService {
         amount: paymentTransaction.amount,
         status: paymentTransaction.status,
         gatewayOrderId: paymentTransaction.gatewayOrderId,
+        response: paymentTransaction.response,
         userId: paymentTransaction.userId,
         userName: user.name,
         mobileNo: user.mobileNo,
         sportsId: paymentTransaction.sportsId,
         sportsName: sports.sportsName,
         enrollmentId: enrollment.enrollmentId,
+        studentName: enrollment.studentName,
+        periodName: feePeriod.periodName,
+        coverageStart: enrollment.startDate,
+        coverageEnd: enrollment.endDate,
         bookingId: bookings.bookingId,
       })
       .from(paymentTransaction)
@@ -181,6 +199,7 @@ export class PaymentTransactionService {
           eq(enrollment.isDeleted, 0),
         ),
       )
+      .leftJoin(feePeriod, eq(enrollment.periodId, feePeriod.periodId))
       .leftJoin(
         bookings,
         eq(bookings.transactionId, paymentTransaction.transactionId),
@@ -208,6 +227,18 @@ export class PaymentTransactionService {
     return buildXlsxBuffer(rows, columns, 'Transactions');
   }
 
+  private parseCoverageDate(value: string | Date | null | undefined) {
+    if (value == null) {
+      return null;
+    }
+
+    if (value instanceof Date) {
+      return value.toISOString().slice(0, 10);
+    }
+
+    return String(value).slice(0, 10);
+  }
+
   private mapAdminRow(record: {
     transactionId: number;
     transDate: Date | null;
@@ -215,12 +246,17 @@ export class PaymentTransactionService {
     amount: string | null;
     status: string;
     gatewayOrderId: string | null;
+    response: string;
     userId: number;
     userName: string;
     mobileNo: string;
     sportsId: number | null;
     sportsName: string | null;
     enrollmentId: number | null;
+    studentName: string | null;
+    periodName: string | null;
+    coverageStart: string | Date | null;
+    coverageEnd: string | Date | null;
     bookingId: number | null;
   }): AdminPaymentTransactionRow {
     return {
@@ -237,6 +273,11 @@ export class PaymentTransactionService {
       sportsName: record.sportsName,
       enrollmentId: record.enrollmentId,
       bookingId: record.bookingId,
+      studentName: record.studentName,
+      periodName: record.periodName,
+      coverageStart: this.parseCoverageDate(record.coverageStart),
+      coverageEnd: this.parseCoverageDate(record.coverageEnd),
+      bankTxnId: extractBankTxnIdFromPaymentResponse(record.response),
     };
   }
 

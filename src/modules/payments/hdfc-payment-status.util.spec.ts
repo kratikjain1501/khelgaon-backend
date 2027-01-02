@@ -1,4 +1,5 @@
 import {
+  buildCheckoutGatewayOrderId,
   mapHdfcOrderStatusToPaymentStatus,
   mapStoredStatusToBusinessStatus,
   resolveBusinessStatusFromRefundAmounts,
@@ -59,5 +60,18 @@ describe('hdfc-payment-status.util', () => {
     expect(mapStoredStatusToBusinessStatus('PartiallyRefunded')).toBe(
       'PARTIALLY_REFUNDED',
     );
+  });
+
+  it('buildCheckoutGatewayOrderId meets HDFC order id rules', () => {
+    const ids = new Set<string>();
+
+    for (let i = 0; i < 20; i += 1) {
+      const id = buildCheckoutGatewayOrderId();
+      expect(id.length).toBeLessThanOrEqual(20);
+      expect(id).toMatch(/^[a-zA-Z0-9]+$/);
+      ids.add(id);
+    }
+
+    expect(ids.size).toBe(20);
   });
 });
